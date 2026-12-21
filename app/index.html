@@ -95,7 +95,7 @@ main{scrollbar-width:none;overscroll-behavior:contain;-webkit-overflow-scrolling
 header{padding-top:max(10px,env(safe-area-inset-top))}
 .avatar{color:var(--ink2)}
 .dl{display:flex;flex-direction:column;align-items:center;min-width:120px}
-.dl span{font-weight:700;font-size:16px}
+#dayLabel{font-weight:700;font-size:16px}
 .dl small{font-size:12px;color:var(--ink3);white-space:nowrap;max-width:52vw;overflow:hidden;text-overflow:ellipsis}
 .chip.sync{gap:6px;padding:0 14px}
 .chip.busy svg{animation:spin 1s linear infinite}
@@ -138,10 +138,10 @@ body{background:#000;font-feature-settings:"tnum" 1,"cv11" 1;letter-spacing:-.00
 .welcome{border-radius:12px;border:1px solid var(--line)}
 .ring .r{width:108px;height:108px}
 .ring .v{font-size:27px}
-.ring .l,.sec,.tl,.dl span,nav button,.card h3{text-transform:uppercase;letter-spacing:.12em;font-size:11px;font-weight:700}
+.ring .l,.sec,.tl,#dayLabel,nav button,.card h3{text-transform:uppercase;letter-spacing:.12em;font-size:11px;font-weight:700}
 .sec{color:var(--ink2);margin-top:10px}
 .sec small{text-transform:none;letter-spacing:0;font-weight:500;font-size:12px}
-.dl span{font-size:13px;letter-spacing:.14em}
+#dayLabel{font-size:13px;letter-spacing:.14em}
 nav{border-top:1px solid var(--line);background:rgba(0,0,0,.92);-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px)}
 nav button{font-size:10px;gap:5px}
 nav button[aria-current=page]{color:#fff}
@@ -173,7 +173,7 @@ nav button[aria-current=page]{color:#fff}
 #view.fade>*{animation-duration:.24s;animation-timing-function:cubic-bezier(.4,0,.2,1)}
 .switch:checked{background:var(--good)}
 main::-webkit-scrollbar{display:none}
-.batt{display:inline-flex;align-items:center;gap:2px;color:var(--ink2);vertical-align:-3px;font-variant-numeric:tabular-nums}.dl small .bsep{margin:0 5px}.batt.low{color:var(--low)}
+.batt{display:inline-flex;align-items:center;gap:2px;color:var(--ink2);vertical-align:-3px;font-variant-numeric:tabular-nums}.dl small .bsep{margin:0 5px}.dl .lhr{display:inline-flex;align-items:center;gap:2px;color:var(--coral2);vertical-align:-3px;font-variant-numeric:tabular-nums;font-weight:600}.dl .lhr svg{animation:beat 1s ease-in-out infinite}.chip.batt{font-weight:700;font-variant-numeric:tabular-nums;gap:5px;font-size:15px}.chip.batt.on{color:var(--good,#2ad46e);border-color:#1d3b28}.chip.batt.off{color:var(--ink3)}.chip.batt.low{color:var(--low,#ff4d5a);border-color:#3e1c20}.batt.low{color:var(--low)}
 .tag{display:inline-block;margin-left:6px;padding:1px 8px;border-radius:999px;background:#2a1a16;color:var(--coral2);font-size:12px;font-weight:600;vertical-align:2px}
 </style>
 </head>
@@ -182,7 +182,7 @@ main::-webkit-scrollbar{display:none}
   <button class="avatar" id="btnSettings" aria-label="Settings"><span data-i="menu"></span></button>
   <div class="daynav">
     <button id="prev" aria-label="Previous day"><span data-i="left"></span></button>
-    <div class="dl"><span id="dayLabel">Today</span><small id="status" aria-live="polite"></small></div>
+    <div class="dl"><span id="dayLabel">Today</span><small><span id="statusPre"></span><span id="status" aria-live="polite"></span></small></div>
     <button id="next" aria-label="Next day"><span data-i="right"></span></button>
   </div>
   <button class="chip sync" id="btnSync">Connect</button>

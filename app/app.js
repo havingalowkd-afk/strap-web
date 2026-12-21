@@ -104,31 +104,46 @@ const strap = new WhoopStrap();
 let stopLive = null;
 function setStatus(msg) {
   if (!msg && !WhoopStrap.isSupported()) msg = 'Open in Bluefy to connect';
-  if (msg) { $('status').innerHTML = batteryHtml() + esc(msg); return; }
+  if (msg) { $('status').textContent = msg; statusPre(); return; }
   const last = store.get('lastSync', null);
   const when = last ? (S.dayKey(last) === S.dayKey(Date.now() / 1000) ? clock(last) : new Date(last * 1000).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })) : null;
-  $('status').innerHTML = batteryHtml() + esc(st.refreshing ? 'Updating…' : strap.connected ? `Connected${when ? ' · synced ' + when : ''}` : when ? `Synced ${when}` : 'Not synced yet');
+  statusPre();
+  $('status').textContent = (st.refreshing ? 'Updating…' : strap.connected ? `Connected${when ? ' · synced ' + when : ''}` : when ? `Synced ${when}` : 'Not synced yet');
 }
 // Strap battery: last known level, read after connect and sync (needs strap.readBattery from whoop.js).
-function batteryHtml() {
+// Top right shows the battery while connected; the status line shows live HR then,
+// or the last known battery while offline.
+function battery() {
   const b = store.get('battery', null);
-  if (!b || b.percent == null) return '';
-  const p = Math.round(b.percent), k = b.charging ? 'batcharge' : p > 75 ? 'bat4' : p > 50 ? 'bat3' : p > 20 ? 'bat2' : 'bat1';
-  const old = Date.now() / 1000 - b.at > 6 * 3600 && !strap.connected;
-  return `<span class="batt${p <= 20 && !b.charging ? ' low' : ''}" title="${old ? 'Last known ' + esc(clock(b.at)) : 'Strap battery'}">${svg(k, 15, 2)}${p}%${old ? '*' : ''}</span><span class="bsep">·</span>`;
+  if (!b || b.percent == null) return null;
+  const p = Math.round(b.percent);
+  return { p, icon: b.charging ? 'batcharge' : p > 75 ? 'bat4' : p > 50 ? 'bat3' : p > 20 ? 'bat2' : 'bat1', low: p <= 20 && !b.charging, at: b.at };
+}
+function statusPre() {
+  const sep = '<span class="bsep">·</span>';
+  if (strap.connected && st.live?.hr) { $('statusPre').innerHTML = `<span class="lhr" aria-label="Live heart rate">${svg('heart', 14, 2.2)}${st.live.hr}</span>${sep}`; return; }
+  $('statusPre').innerHTML = '';
 }
 async function readBattery() {
   try {
     const r = await strap.readBattery?.();
-    if (r && r.percent != null) { store.set('battery', { ...r, at: Math.round(Date.now() / 1000) }); setStatus(); }
+    if (r && r.percent != null) { store.set('battery', { ...r, at: Math.round(Date.now() / 1000) }); syncButton(); }
   } catch (e) { log(`Battery read failed: ${e.message}`); }
 }
-strap.addEventListener('battery', (e) => { if (e.detail?.percent != null) { store.set('battery', { ...e.detail, at: Math.round(Date.now() / 1000) }); setStatus(); } });
+strap.addEventListener('battery', (e) => { if (e.detail?.percent != null) { store.set('battery', { ...e.detail, at: Math.round(Date.now() / 1000) }); syncButton(); } });
 function syncButton() {
   const b = $('btnSync');
-  if (st.live?.hr && strap.connected) { b.className = 'chip live'; b.innerHTML = `<span class="beat">${svg('heart', 16, 2.2)}</span><span class="num">${st.live.hr}</span>`; b.setAttribute('aria-label', `Live heart rate ${st.live.hr}, tap to sync again`); }
-  else { b.className = 'chip sync' + (st.busy ? ' busy' : ''); b.innerHTML = `${svg('sync', 16, 2.2)}<span>${st.busy ? 'Syncing' : strap.connected ? 'Sync' : 'Connect'}</span>`; b.removeAttribute('aria-label'); }
+  const bat = battery();
+  if (!st.busy && bat) { // green = connected live, grey = last known value, red = 20% or below
+    const on = strap.connected;
+    b.className = 'chip batt ' + (bat.low ? 'low' : on ? 'on' : 'off');
+    b.innerHTML = `${svg(bat.icon, 18, 2)}<span class="num">${bat.p}%</span>`;
+    b.title = on ? `Strap battery ${bat.p}%${bat.low ? ' (low)' : ''}, live` : `Strap battery ${bat.p}% at ${clock(bat.at)}, not connected`;
+    b.setAttribute('aria-label', `${b.title}. Tap to ${on ? 'sync again' : 'connect and sync'}`);
+  }
+  else { b.removeAttribute('title'); b.className = 'chip sync' + (st.busy ? ' busy' : ''); b.innerHTML = `${svg('sync', 16, 2.2)}<span>${st.busy ? 'Syncing' : strap.connected ? 'Sync' : 'Connect'}</span>`; b.removeAttribute('aria-label'); }
   b.disabled = !!st.busy;
+  statusPre();
 }
 $('btnSync').onclick = async () => {
   if (!WhoopStrap.isSupported()) { setStatus('This browser has no Bluetooth. On iPhone, open this page in Bluefy.'); return; }

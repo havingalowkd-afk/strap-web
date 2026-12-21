@@ -21,6 +21,7 @@ const icon = (k, size = 24) => svg(k, size);
 const TABS = [['home', 'Home'], ['sleep', 'Sleep'], ['strain', 'Strain'], ['trends', 'Trends'], ['journal', 'Journal']];
 const JOURNAL = [['alc', 'Alcohol'], ['caf', 'Caffeine after 14:00'], ['late', 'Meal within 2 h of bed'], ['screen', 'Screen in bed'], ['mag', 'Magnesium'], ['sick', 'Feeling ill']];
 
+const liveMin = new Map();
 const st = { tab: 'home', off: 0, ring: 'rec', metric: 'rec', minutes: [], nights: [], live: null, loading: true };
 
 // ── Storage (same database as the strap test page) ─────────────────────────
@@ -118,9 +119,10 @@ $('btnSync').onclick = async () => {
     const res = await strap.syncHistory({ ack, onBatch: saveBatch,
       onProgress: (p) => { setStatus(`Downloading · ${(p.records / 3600).toFixed(1)} h`); log(`Batch ${p.batches}: ${p.records} records`); } });
     log(`Sync done: ${res.records} records, ${res.stopReason}`);
+    store.set('readOnly', /read-only/.test(res.stopReason));
     store.set('lastSync', Math.round(Date.now() / 1000));
     await loadAll();
-    stopLive = await strap.startLive((s) => { st.live = s; syncButton(); });
+    stopLive = await strap.startLive(onLive);
   } catch (e) {
     log(`Failed: ${e.message}`);
     setStatus(/cancel/i.test(e.message) ? 'Cancelled' : 'Sync failed · see Settings › log');
@@ -129,6 +131,23 @@ $('btnSync').onclick = async () => {
   if (!/failed|Cancelled/.test($('status').textContent)) setStatus();
 };
 strap.addEventListener('disconnected', () => { st.live = null; stopLive = null; syncButton(); setStatus(); log('Strap disconnected'); });
+
+// Live samples (1/s) fill today's minutes while connected, so today's numbers move without a sync.
+let lastLiveRender = 0;
+function onLive(s) {
+  st.live = s; syncButton();
+  const t = Math.floor(s.time / 60) * 60;
+  let e = liveMin.get(t);
+  if (!e) { e = { t, hrSum: 0, n: 0, rr: [] }; liveMin.set(t, e); }
+  e.hrSum += s.hr; e.n++; if (s.rr?.length) e.rr.push(...s.rr);
+  if (Date.now() - lastLiveRender > 15000 && !document.querySelector('dialog[open]')) { lastLiveRender = Date.now(); render(); }
+}
+function withLive(mins) {
+  if (!liveMin.size) return mins;
+  const have = new Set(mins.map((m) => m.t));
+  const extra = [...liveMin.values()].filter((e) => !have.has(e.t)).map((e) => ({ t: e.t, hr: e.hrSum / e.n, rr: e.rr, motion: null, n: e.n }));
+  return [...mins, ...extra].sort((a, b) => a.t - b.t);
+}
 
 // ── Derived numbers for the selected day ───────────────────────────────────
 function dayInfo() {
@@ -140,7 +159,7 @@ function dayInfo() {
   const rec = S.recovery(night, earlier);
   const rhrs = st.nights.map((n) => n.rhr).filter(Boolean);
   const rhr = night?.rhr || (rhrs.length ? rhrs.sort((a, b) => a - b)[rhrs.length >> 1] : 60);
-  const mins = S.dayMinutes(st.minutes, day);
+  const mins = S.dayMinutes(st.off === 0 ? withLive(st.minutes) : st.minutes, day);
   const str = S.strain(mins, rhr, maxHr());
   const manual = store.get('acts', []).filter((a) => S.dayKey(a.start) === day);
   const tags = store.get('tags', {});
@@ -181,7 +200,8 @@ function home(I) {
   }[st.ring];
   const running = store.get('running', null);
   const welcome = !st.records ? `<div class="welcome"><h2>Welcome to Pulse</h2><div class="meta">Your strap talks to this page directly. No other app needed.</div><ol><li>Wear the strap tonight.</li><li>In the morning, tap <b>Connect</b> at the top and pick your strap.</li><li>Recovery appears after 4 nights, when your own baseline is set.</li></ol></div>` : '';
-  return `${welcome}<div class="rings">${ring('rec', 'RECOVERY', r != null ? r + '%' : '–', (r || 0) / 100, recColor(r))}
+  const ro = store.get('readOnly', false) && !settings().ack ? `<div class="card" style="background:#2a2410"><h3 style="color:var(--amber)">Your strap still holds newer data</h3><div class="meta" style="color:var(--ink2)">While "Free strap memory" is off, each sync only reads the oldest stored batch, so last night and today don't arrive. Today's numbers still move live while connected. Turn it on in Settings once the test sync has worked.</div></div>` : '';
+  return `${welcome}${ro}<div class="rings">${ring('rec', 'RECOVERY', r != null ? r + '%' : '–', (r || 0) / 100, recColor(r))}
     ${ring('strain', 'STRAIN', I.str.strain.toFixed(1), I.str.strain / 21, 'var(--coral)')}
     ${ring('sleep', 'SLEEP', n ? Math.round(n.perf * 100) + '%' : '–', n?.perf || 0, 'var(--violet)')}</div>
   <div class="card"><h3 style="color:${detail[1]}">${esc(detail[0])}</h3><div>${esc(detail[2])}</div></div>
@@ -191,7 +211,7 @@ function home(I) {
   ${running || st.off ? '' : `<div class="sec">Start an activity</div><div class="sports">${SPORTS.map(([k, l]) => `<button data-start="${k}" aria-label="Start ${l}">${icon(k)}<span>${short(l)}</span></button>`).join('')}</div>`}
   <div class="sec">Key metrics</div>
   <div class="list">${[['HRV', n?.hrv ? n.hrv + ' ms' : '–', I.rec.hrvAvg ? 'avg ' + I.rec.hrvAvg : ''], ['Resting heart rate', n?.rhr ? n.rhr + ' bpm' : '–', I.rec.rhrAvg ? 'avg ' + I.rec.rhrAvg : ''],
-    ['Hours of sleep', n ? hm(n.asleep) : '–', n ? 'need ' + hm(n.need) : ''], ['Max heart rate today', I.mins.length ? Math.round(Math.max(...I.mins.map((m) => m.hr))) + ' bpm' : '–', '']]
+    ['Hours of sleep', n ? hm(n.asleep) : '–', n ? 'need ' + hm(n.need) : ''], ...(st.off === 0 && st.live?.hr && strap.connected ? [['Heart rate now', st.live.hr + ' bpm', 'live']] : []), ['Max heart rate today', I.mins.length ? Math.round(Math.max(...I.mins.map((m) => m.hr))) + ' bpm' : '–', '']]
     .map(([a, b, c]) => `<div class="row"><span>${a}</span><span><b class="num">${esc(b)}</b> <span class="meta">${esc(c)}</span></span></div>`).join('')}</div>
   <div class="meta">Our own models: recovery ${S.MODEL.recovery}, strain ${S.MODEL.strain}, sleep ${S.MODEL.sleep}. Estimates, not medical advice.</div>`;
 }

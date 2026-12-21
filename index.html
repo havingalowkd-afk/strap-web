@@ -57,9 +57,10 @@
   <div class="row"><span>Saved on this phone</span><span id="stored">–</span></div>
   <div class="row"><span>Covers</span><span id="span">–</span></div>
   <div class="row"><span>Last sync</span><span id="lastSync">–</span></div>
-  <label><input type="checkbox" id="ack" disabled> Download everything and let the strap free its memory (locked until the phone saves every raw record; use the laptop for now)</label>
+  <label><input type="checkbox" id="ack"> Download everything and let the strap free its memory (raw data is kept here, export it after each sync)</label>
   <button id="btnSync" disabled>Sync now</button>
   <button id="btnCsv" class="secondary">Export CSV</button>
+  <button id="btnRaw" class="secondary">Export raw frames</button>
 </section>
 
 
@@ -70,31 +71,47 @@ const $ = (id) => document.getElementById(id);
 const log = (m) => { const t = new Date().toLocaleTimeString(); $('log').textContent = `${t}  ${m}\n` + $('log').textContent; };
 const fmt = (s) => new Date(s * 1000).toLocaleString();
 
-// ── tiny IndexedDB store: one row per second, keyed by corrected time ──
+// ── IndexedDB: decoded records keyed by strap time + counter (two records may
+// share a second), plus the raw bytes of every frame, saved in one transaction.
 const dbp = new Promise((res, rej) => {
-  const r = indexedDB.open('strap', 1);
-  r.onupgradeneeded = () => r.result.createObjectStore('records', { keyPath: 'time' });
+  const r = indexedDB.open('strap', 2);
+  r.onupgradeneeded = () => {
+    const db = r.result;
+    if (db.objectStoreNames.contains('records')) db.deleteObjectStore('records');
+    db.createObjectStore('records', { keyPath: 'key' });
+    if (!db.objectStoreNames.contains('raw')) db.createObjectStore('raw', { autoIncrement: true });
+  };
   r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
 });
-async function putRecords(recs) {
+async function saveBatch(recs, frames) {
   const db = await dbp;
   await new Promise((res, rej) => {
-    const tx = db.transaction('records', 'readwrite');
+    const tx = db.transaction(['records', 'raw'], 'readwrite');
     const st = tx.objectStore('records');
-    for (const r of recs) st.put({ time: r.time, hr: r.hr, rr: r.rr, gravity: r.gravity, version: r.version });
-    tx.oncomplete = res; tx.onerror = () => rej(tx.error);
+    for (const r of recs) st.put({ key: `${r.ts}-${r.counter}`, time: r.time, ts: r.ts, counter: r.counter,
+      hr: r.hr, rr: r.rr, gravity: r.gravity, version: r.version });
+    tx.objectStore('raw').add({ saved: Date.now(), frames });
+    tx.oncomplete = res; tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error || new Error('save aborted'));
   });
 }
 async function allRecords() {
   const db = await dbp;
-  return new Promise((res, rej) => {
+  const recs = await new Promise((res, rej) => {
     const r = db.transaction('records').objectStore('records').getAll();
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  });
+  return recs.sort((a, b) => a.time - b.time || a.counter - b.counter);
+}
+async function allRaw() {
+  const db = await dbp;
+  return new Promise((res, rej) => {
+    const r = db.transaction('raw').objectStore('raw').getAll();
     r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
   });
 }
 async function refreshStored() {
   const recs = await allRecords();
-  $('stored').textContent = `${recs.length} s (${(recs.length / 3600).toFixed(1)} h)`;
+  $('stored').textContent = `${recs.length} records (${(recs.length / 3600).toFixed(1)} h)`;
   $('span').textContent = recs.length ? `${fmt(recs[0].time)} – ${fmt(recs[recs.length - 1].time)}` : '–';
   $('lastSync').textContent = localStorage.getItem('lastSync') || '–';
 }
@@ -146,8 +163,8 @@ $('btnSync').onclick = async () => {
     log($('ack').checked ? 'Sync: downloading everything' : 'Sync: read-only, first batch');
     const res = await strap.syncHistory({
       ack: $('ack').checked,
-      onBatch: async (recs) => { await putRecords(recs); },   // saved BEFORE the strap is told to delete
-      onProgress: (p) => log(`Batch ${p.batches}: ${p.records} records`),
+      onBatch: (recs, frames) => saveBatch(recs, frames),   // saved BEFORE the strap is told to delete
+      onProgress: (p) => log(`Batch ${p.batches}: ${p.records} records (${p.frames}${p.announced ? ' of ' + p.announced : ''} frames)`),
     });
     localStorage.setItem('lastSync', new Date().toLocaleString());
     log(`Sync done: ${res.records} records, ${res.stopReason}`);
@@ -159,10 +176,18 @@ $('btnSync').onclick = async () => {
 
 $('btnCsv').onclick = async () => {
   const recs = await allRecords();
-  const lines = ['time,iso,hr,rr_ms,gx,gy,gz,version',
-    ...recs.map((r) => [r.time, new Date(r.time * 1000).toISOString(), r.hr, r.rr.join(';'), ...r.gravity, r.version].join(','))];
+  const lines = ['time,iso,strap_ts,counter,hr,rr_ms,gx,gy,gz,version',
+    ...recs.map((r) => [r.time, new Date(r.time * 1000).toISOString(), r.ts, r.counter, r.hr, r.rr.join(';'), ...r.gravity, r.version].join(','))];
   const url = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv' }));
   const a = Object.assign(document.createElement('a'), { href: url, download: 'strap-history.csv' });
+  document.body.appendChild(a); a.click(); a.remove();
+};
+
+$('btnRaw').onclick = async () => {
+  const hex = (u) => Array.from(u, (b) => b.toString(16).padStart(2, '0')).join('');
+  const lines = (await allRaw()).flatMap((b) => b.frames.map((f) => JSON.stringify({ saved: b.saved, inner: hex(f) })));
+  const url = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'application/x-ndjson' }));
+  const a = Object.assign(document.createElement('a'), { href: url, download: 'strap-raw.jsonl' });
   document.body.appendChild(a); a.click(); a.remove();
 };
 </script>

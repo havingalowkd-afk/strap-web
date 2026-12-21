@@ -187,7 +187,9 @@ export function parseHistoryRecord(inner) {
 export function parseMetadata(inner) {
   if (inner.length < 3 || inner[0] !== PacketType.METADATA) return null;
   const sub = inner[2];
-  return { sub, token: sub === 2 && inner.length >= 21 ? inner.slice(13, 21) : null };
+  // HISTORY_END: u32 count of data frames in the batch at inner[9], token at inner[13:21].
+  const end = sub === 2 && inner.length >= 21;
+  return { sub, token: end ? inner.slice(13, 21) : null, count: end ? dv(inner).getUint32(9, true) : null };
 }
 
 export function parseClock(inner) {
@@ -334,27 +336,34 @@ export class WhoopStrap extends EventTarget {
     };
   }
 
-  // Download stored records. With ack=true the strap deletes each batch after
-  // onBatch(records) has resolved (so save the batch inside onBatch). A batch
-  // with any damaged frame is never acknowledged. Returns a summary.
+  // Download stored records. With ack=true the strap deletes each batch, but only
+  // after onBatch(records, rawFrames) has resolved (save both inside onBatch).
+  // rawFrames holds the inner bytes of EVERY data-channel frame of the batch,
+  // including records and fields we can't decode yet. A batch is never
+  // acknowledged if a frame was damaged, fewer frames arrived than the strap
+  // announced, or onBatch failed. Returns a summary.
   async syncHistory({ ack = false, onBatch, onProgress, idleMs = 30000 } = {}) {
     const strapNow = await this.readClock();
     if (strapNow === null) throw new Error('Could not read the strap clock');
     const offset = Math.round(Date.now() / 1000) - strapNow;
     if (Math.abs(offset) > 5 && !(await this.setClock())) throw new Error('Could not set the strap clock');
 
-    let batch = [], total = 0, batches = 0, end = null, done = false, lastRx = Date.now();
+    let batch = [], raw = [], frames = 0, total = 0, batches = 0, end = null, done = false, lastRx = Date.now();
     const off = this.onFrame((src, inner) => {
       lastRx = Date.now();
+      if (src === 'data') raw.push(inner.slice());
       if (inner[0] === PacketType.HISTORICAL_DATA) {
         const r = parseHistoryRecord(inner);
         if (r) {
           r.time = r.ts < PLAUSIBLE_UNIX_MIN ? r.ts + offset : r.ts; // fix records stamped with a wrong clock
           batch.push(r);
         }
-      } else if (inner[0] === PacketType.METADATA) {
+      }
+      if (src === 'data' && inner[0] !== PacketType.METADATA) frames++;
+      if (inner[0] === PacketType.METADATA) {
         const m = parseMetadata(inner);
-        if (m?.sub === 2) end = m;
+        if (m?.sub === 1) frames = 0;
+        if (m?.sub === 2) { m.arrived = frames; frames = 0; end = m; }
         if (m?.sub === 3) done = true;
       }
     });
@@ -372,13 +381,18 @@ export class WhoopStrap extends EventTarget {
         await sleep(200);
         if (end) {
           const m = end; end = null; batches++;
-          const records = batch; batch = [];
+          const records = batch, rawFrames = raw; batch = []; raw = [];
           total += records.length;
-          if (onBatch) await onBatch(records);
-          onProgress?.({ batches, records: total });
+          try { if (onBatch) await onBatch(records, rawFrames); } catch (e) {
+            stopReason = `saving batch ${batches} failed (${e.message}), kept on strap`; break;
+          }
+          onProgress?.({ batches, records: total, frames: m.arrived, announced: m.count });
           const damaged = this.asm.data.badFrames - badAtStart;
           if (!ack) { stopReason = 'read-only: first batch only'; break; }
           if (damaged || !m.token) { stopReason = `batch ${batches} damaged, kept on strap`; break; }
+          if (m.count && m.arrived < m.count) {
+            stopReason = `batch ${batches} incomplete (${m.arrived} of ${m.count} frames), kept on strap`; break;
+          }
           await this.writeRaw(buildHistoryAck(ackSeq, m.token));
           ackSeq = ackSeq < 0x9f ? ackSeq + 1 : 5;
           badAtStart = this.asm.data.badFrames;

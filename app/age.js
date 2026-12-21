@@ -4,10 +4,10 @@
 // duration and sleep regularity, each against published hazard ratios (Gompertz: risk doubles every 8 years).
 import { STILL, dayKey } from './scores.js';
 
-// Constants. The three marked GUESS are not reviewed yet; change them here.
+// Constants. The three marked CHOICE are judgement calls, kept as recommended by Fabian on 2026-12-21.
 export const C = {
   K: Math.LN2 / 8,
-  RHR_AWAKE_OFFSET: 10,          // GUESS: bpm added to night RHR (lowest 5-min mean in still sleep)
+  RHR_AWAKE_OFFSET: 10,          // CHOICE: bpm added to night RHR (lowest 5-min mean in still sleep)
   HUNT: {                        // Nes 2011, BMI model
     m: { b0: 92.05, age: 0.327, bmi: 0.933, rhr: 0.167, pa: 0.257 },
     f: { b0: 70.77, age: 0.244, bmi: 0.749, rhr: 0.107, pa: 0.213 },
@@ -18,9 +18,9 @@ export const C = {
   HR_PER_MET: 0.87,              // Kodama 2009
   ACT_X: [0, 3.75, 11.25, 18.75, 31.25, 40], ACT_HR: [1.00, 0.80, 0.69, 0.63, 0.61, 0.61], ACT_REF: 0.714, // Arem 2015
   SLEEP_SHORT: 1.06, SLEEP_LONG: 1.13, SLEEP_LO: 7,
-  SLEEP_HI: 9,                   // GUESS: long-sleep threshold, hours
+  SLEEP_HI: 9,                   // CHOICE: long-sleep threshold, hours
   SRI_X: [64, 75.1, 80.9, 85.2, 90], SRI_HR: [1.00, 0.80, 0.75, 0.72, 0.70], SRI_REF: 0.794, // Windred 2024
-  W: { crf: 1.0, act: 0.5, sleep: 1.0, sri: 1.0 }, // GUESS: act weight
+  W: { crf: 1.0, act: 0.5, sleep: 1.0, sri: 1.0 }, // CHOICE: act weight
   CAP: { crf: 8, act: 4, sleep: 3, sri: 3, total: 12 },
   SIGMA_VO2: 6.5,
   NEED: { full: [14, 14], prelim: [5, 5] }, // [valid nights, valid days]

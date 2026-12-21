@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Strap test</title>
+<style>
+  :root { --ink:#191919; --ink2:#666; --line:#e5e5e5; --accent:#257de0; --bad:#c62828; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:16px/1.45 -apple-system, system-ui, sans-serif; color:var(--ink); background:#fff;
+         padding: max(16px, env(safe-area-inset-top)) 16px 32px; max-width:560px; margin-inline:auto; }
+  h1 { font-size:20px; margin:4px 0 2px; }
+  .sub { color:var(--ink2); font-size:14px; margin-bottom:16px; }
+  section { border:1px solid var(--line); border-radius:12px; padding:14px; margin-bottom:12px; }
+  h2 { font-size:15px; margin:0 0 10px; color:var(--ink2); font-weight:600; }
+  button { font:inherit; font-weight:600; border:0; border-radius:10px; padding:12px 14px; width:100%;
+           background:var(--accent); color:#fff; margin-top:6px; }
+  button.secondary { background:#f0f3f8; color:var(--ink); }
+  button:disabled { opacity:.4; }
+  .big { font-size:48px; font-weight:700; letter-spacing:-1px; }
+  .unit { font-size:16px; color:var(--ink2); font-weight:500; }
+  .row { display:flex; justify-content:space-between; gap:8px; font-size:14px; padding:3px 0; }
+  .row span:first-child { color:var(--ink2); }
+  label { display:flex; gap:8px; align-items:flex-start; font-size:14px; margin-top:8px; }
+  #log { font:12px/1.4 ui-monospace, Menlo, monospace; color:var(--ink2); white-space:pre-wrap; max-height:180px; overflow:auto; }
+  .warn { color:var(--bad); font-size:14px; }
+</style>
+</head>
+<body>
+<h1>Strap test</h1>
+<div class="sub">Talks to the Whoop 4.0 directly. On iPhone, open this page in the Bluefy browser.</div>
+
+<div id="unsupported" class="warn" hidden>This browser has no Bluetooth access. On iPhone, open this page in Bluefy; on a computer, use Chrome or Edge.</div>
+
+<section>
+  <h2>Connection</h2>
+  <div class="row"><span>Strap</span><span id="name">not connected</span></div>
+  <div class="row"><span>Strap clock</span><span id="clock">–</span></div>
+  <button id="btnConnect">Connect strap</button>
+</section>
+
+<section>
+  <h2>Live heart rate</h2>
+  <div><span class="big" id="hr">–</span> <span class="unit">bpm</span></div>
+  <div class="row"><span>Beat intervals (last)</span><span id="rr">–</span></div>
+  <div class="row"><span>Readings</span><span id="liveCount">0</span></div>
+  <button id="btnLive" class="secondary" disabled>Start live</button>
+</section>
+
+<section>
+  <h2>Sync stored data</h2>
+  <div class="row"><span>Saved on this phone</span><span id="stored">–</span></div>
+  <div class="row"><span>Covers</span><span id="span">–</span></div>
+  <div class="row"><span>Last sync</span><span id="lastSync">–</span></div>
+  <label><input type="checkbox" id="ack"> Download everything and let the strap free its memory (data then exists only here)</label>
+  <button id="btnSync" disabled>Sync now</button>
+  <button id="btnCsv" class="secondary">Export CSV</button>
+</section>
+
+<section>
+  <h2>Log</h2>
+  <div id="log"></div>
+</section>
+
+<script type="module">
+import { WhoopStrap } from './whoop.js';
+
+const $ = (id) => document.getElementById(id);
+const log = (m) => { const t = new Date().toLocaleTimeString(); $('log').textContent = `${t}  ${m}\n` + $('log').textContent; };
+const fmt = (s) => new Date(s * 1000).toLocaleString();
+
+// ── tiny IndexedDB store: one row per second, keyed by corrected time ──
+const dbp = new Promise((res, rej) => {
+  const r = indexedDB.open('strap', 1);
+  r.onupgradeneeded = () => r.result.createObjectStore('records', { keyPath: 'time' });
+  r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+});
+async function putRecords(recs) {
+  const db = await dbp;
+  await new Promise((res, rej) => {
+    const tx = db.transaction('records', 'readwrite');
+    const st = tx.objectStore('records');
+    for (const r of recs) st.put({ time: r.time, hr: r.hr, rr: r.rr, gravity: r.gravity, version: r.version });
+    tx.oncomplete = res; tx.onerror = () => rej(tx.error);
+  });
+}
+async function allRecords() {
+  const db = await dbp;
+  return new Promise((res, rej) => {
+    const r = db.transaction('records').objectStore('records').getAll();
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  });
+}
+async function refreshStored() {
+  const recs = await allRecords();
+  $('stored').textContent = `${recs.length} s (${(recs.length / 3600).toFixed(1)} h)`;
+  $('span').textContent = recs.length ? `${fmt(recs[0].time)} – ${fmt(recs[recs.length - 1].time)}` : '–';
+  $('lastSync').textContent = localStorage.getItem('lastSync') || '–';
+}
+
+const strap = new WhoopStrap();
+let stopLive = null, liveCount = 0;
+
+if (!WhoopStrap.isSupported()) { $('unsupported').hidden = false; $('btnConnect').disabled = true; }
+refreshStored();
+
+$('btnConnect').onclick = async () => {
+  try {
+    $('btnConnect').disabled = true;
+    const name = await strap.connect();
+    $('name').textContent = name;
+    const c = await strap.readClock();
+    $('clock').textContent = c ? fmt(c) : 'unreadable';
+    $('btnLive').disabled = $('btnSync').disabled = false;
+    log(`Connected to ${name}`);
+  } catch (e) {
+    log(`Connect failed: ${e.message}`);
+    $('btnConnect').disabled = false;
+  }
+};
+strap.addEventListener('disconnected', () => {
+  $('name').textContent = 'disconnected';
+  $('btnLive').disabled = $('btnSync').disabled = true; $('btnConnect').disabled = false;
+  stopLive = null; $('btnLive').textContent = 'Start live';
+  log('Strap disconnected');
+});
+strap.addEventListener('strapevent', (e) => log(`Strap event: ${e.detail}`));
+
+$('btnLive').onclick = async () => {
+  try {
+    if (stopLive) { await stopLive(); stopLive = null; $('btnLive').textContent = 'Start live'; log('Live off'); return; }
+    stopLive = await strap.startLive((s) => {
+      $('hr').textContent = s.hr; $('liveCount').textContent = ++liveCount;
+      if (s.rr.length) $('rr').textContent = s.rr.join(', ') + ' ms';
+    });
+    $('btnLive').textContent = 'Stop live'; log('Live on');
+  } catch (e) { log(`Live failed: ${e.message}`); }
+};
+
+$('btnSync').onclick = async () => {
+  if (stopLive) { await stopLive(); stopLive = null; $('btnLive').textContent = 'Start live'; }
+  $('btnSync').disabled = true;
+  try {
+    log($('ack').checked ? 'Sync: downloading everything' : 'Sync: read-only, first batch');
+    const res = await strap.syncHistory({
+      ack: $('ack').checked,
+      onBatch: async (recs) => { await putRecords(recs); },   // saved BEFORE the strap is told to delete
+      onProgress: (p) => log(`Batch ${p.batches}: ${p.records} records`),
+    });
+    localStorage.setItem('lastSync', new Date().toLocaleString());
+    log(`Sync done: ${res.records} records, ${res.stopReason}`);
+    const c = await strap.readClock(); $('clock').textContent = c ? fmt(c) : 'unreadable';
+  } catch (e) { log(`Sync failed: ${e.message}`); }
+  $('btnSync').disabled = !strap.connected;
+  refreshStored();
+};
+
+$('btnCsv').onclick = async () => {
+  const recs = await allRecords();
+  const lines = ['time,iso,hr,rr_ms,gx,gy,gz,version',
+    ...recs.map((r) => [r.time, new Date(r.time * 1000).toISOString(), r.hr, r.rr.join(';'), ...r.gravity, r.version].join(','))];
+  const url = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv' }));
+  const a = Object.assign(document.createElement('a'), { href: url, download: 'strap-history.csv' });
+  document.body.appendChild(a); a.click(); a.remove();
+};
+</script>
+</body>
+</html>

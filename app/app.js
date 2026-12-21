@@ -1,6 +1,7 @@
 // app.js — Pulse phone app on top of whoop.js. AGPL-3.0, like the rest of this repository.
 import { WhoopStrap } from '../whoop.js';
 import * as S from './scores.js';
+import { svg } from './icons.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -13,20 +14,11 @@ const clock = (sec) => new Date(sec * 1000).toLocaleTimeString([], { hour: '2-di
 const logLines = [];
 const log = (m) => { logLines.unshift(`${new Date().toLocaleTimeString()}  ${m}`); $('log').textContent = logLines.slice(0, 200).join('\n'); };
 
-const ICONS = {
-  walk: 'M13 3.5a1.5 1.5 0 1 0 0.01 0M12 8l-2 6 3 3v4M12 8l3 4 3 1M10 14l-2 7M12 8l-4 3v3',
-  run: 'M14.5 3.5a1.5 1.5 0 1 0 0.01 0M6 11l3-3h4l2 4 3 1M11 8l-2 6 4 2-1 5M9 14l-4 4',
-  gym: 'M2.5 10v4M5.5 7.5v9M18.5 7.5v9M21.5 10v4M5.5 12h13',
-  golf: 'M8 21V3l9 3.5L8 10M5 21h7M17.5 17a1.5 1.5 0 1 0 0.01 0',
-  bike: 'M5.5 17.5a3.5 3.5 0 1 0 0.01 0M18.5 17.5a3.5 3.5 0 1 0 0.01 0M5.5 17.5 9 10h6l3.5 7.5M12 17.5 9 10M15 10l-1.5-3H11M15.5 4.5a1.5 1.5 0 1 0 0.01 0',
-  tennis: 'M14 3a6 6 0 1 0 0.01 0M14 3v12M8 9h12M9.8 13.2 4 19M19 17.5a1.5 1.5 0 1 0 0.01 0',
-  other: 'M3 12h4l3-8 4 16 3-8h4',
-};
 const SPORTS = [['walk', 'Walking'], ['run', 'Running'], ['gym', 'Gym'], ['golf', 'Golf'], ['bike', 'Cycling'], ['tennis', 'Tennis']];
+const short = (l) => ({ Walking: 'Walk', Running: 'Run', Cycling: 'Cycle' })[l] || l;
 const sportName = (k) => (SPORTS.find((s) => s[0] === k) || [k, 'Activity'])[1];
-const icon = (k, size = 24) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ICONS[k] || ICONS.other}"/></svg>`;
-const TABS = [['home', 'Home', 'M3 11l9-7 9 7v9h-6v-6H9v6H3z'], ['sleep', 'Sleep', 'M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z'],
-  ['strain', 'Strain', 'M13 2 4 14h7l-1 8 9-12h-7z'], ['trends', 'Trends', 'M3 20h18M6 16v-5M11 16V8M16 16v-8M21 16V4'], ['journal', 'Journal', 'M5 4h11l3 3v13H5zM9 10h6M9 14h6']];
+const icon = (k, size = 24) => svg(k, size);
+const TABS = [['home', 'Home'], ['sleep', 'Sleep'], ['strain', 'Strain'], ['trends', 'Trends'], ['journal', 'Journal']];
 const JOURNAL = [['alc', 'Alcohol'], ['caf', 'Caffeine after 14:00'], ['late', 'Meal within 2 h of bed'], ['screen', 'Screen in bed'], ['mag', 'Magnesium'], ['sick', 'Feeling ill']];
 
 const st = { tab: 'home', off: 0, ring: 'rec', metric: 'rec', minutes: [], nights: [], live: null, loading: true };
@@ -53,8 +45,15 @@ async function saveBatch(recs, frames) {
     tx.oncomplete = res; tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error || new Error('save aborted'));
   });
 }
+function fromCache() {
+  const c = store.get('cache', null);
+  if (!c) return false;
+  st.minutes = c.minutes; st.nights = c.nights; st.records = c.records; st.loading = false; st.animate = true;
+  return true;
+}
 async function loadAll() {
-  st.loading = true; render();
+  if (!st.minutes.length) { st.loading = true; render(); }
+  st.refreshing = true; setStatus();
   const db = await dbp, b = new S.MinuteBuilder();
   let n = 0;
   await new Promise((res, rej) => {
@@ -63,7 +62,7 @@ async function loadAll() {
       const c = req.result;
       if (!c) return res();
       b.add(c.value); n++;
-      if (n % 50000 === 0) $('status').textContent = `Reading ${n.toLocaleString()} stored seconds…`;
+      if (n % 100000 === 0) $('status').textContent = `Reading ${Math.round(n / 3600)} h…`;
       c.continue();
     };
     req.onerror = () => rej(req.error);
@@ -71,8 +70,11 @@ async function loadAll() {
   st.records = n;
   st.minutes = b.finish();
   st.nights = S.nights(S.findSleeps(st.minutes));
-  st.loading = false;
-  $('storeInfo').textContent = `${n.toLocaleString()} seconds stored (${(n / 3600).toFixed(1)} h), ${st.nights.length} nights found.`;
+  st.loading = false; st.refreshing = false; st.animate = true;
+  const since = Date.now() / 1000 - 3 * 86400;
+  store.set('cache', { records: n, nights: st.nights.slice(-60),
+    minutes: st.minutes.filter((m) => m.t > since).map((m) => ({ t: m.t, hr: m.hr, motion: m.motion, n: m.n, rr: [] })) });
+  $('storeInfo').textContent = `${(n / 3600).toFixed(1)} hours, ${st.nights.length} night${st.nights.length === 1 ? '' : 's'}`;
   setStatus();
   render();
 }
@@ -90,15 +92,16 @@ $('closeSettings').onclick = () => {
 const strap = new WhoopStrap();
 let stopLive = null;
 function setStatus(msg) {
-  if (!msg && !WhoopStrap.isSupported()) msg = 'No Bluetooth here. On iPhone, open this page in Bluefy.';
+  if (!msg && !WhoopStrap.isSupported()) msg = 'Open in Bluefy to connect';
   if (msg) { $('status').textContent = msg; return; }
   const last = store.get('lastSync', null);
-  $('status').textContent = strap.connected ? `Strap connected${last ? ' · synced ' + clock(last) : ''}` : last ? `Last sync ${new Date(last * 1000).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })}` : 'Not synced yet';
+  const when = last ? (S.dayKey(last) === S.dayKey(Date.now() / 1000) ? clock(last) : new Date(last * 1000).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })) : null;
+  $('status').textContent = st.refreshing ? 'Updating…' : strap.connected ? `Connected${when ? ' · synced ' + when : ''}` : when ? `Synced ${when}` : 'Not synced yet';
 }
 function syncButton() {
   const b = $('btnSync');
-  if (st.live?.hr && strap.connected) { b.className = 'chip live'; b.innerHTML = `${icon('other', 16)}<span>${st.live.hr} bpm</span>`; b.setAttribute('aria-label', `Live heart rate ${st.live.hr}, tap to sync again`); }
-  else { b.className = 'chip sync'; b.textContent = st.busy ? 'Syncing…' : strap.connected ? 'Sync' : 'Connect'; b.removeAttribute('aria-label'); }
+  if (st.live?.hr && strap.connected) { b.className = 'chip live'; b.innerHTML = `<span class="beat">${svg('heart', 16, 2.2)}</span><span class="num">${st.live.hr}</span>`; b.setAttribute('aria-label', `Live heart rate ${st.live.hr}, tap to sync again`); }
+  else { b.className = 'chip sync' + (st.busy ? ' busy' : ''); b.innerHTML = `${svg('sync', 16, 2.2)}<span>${st.busy ? 'Syncing' : strap.connected ? 'Sync' : 'Connect'}</span>`; b.removeAttribute('aria-label'); }
   b.disabled = !!st.busy;
 }
 $('btnSync').onclick = async () => {
@@ -107,23 +110,23 @@ $('btnSync').onclick = async () => {
   try {
     if (!strap.connected) {
       setStatus('Choose your strap…');
-      await strap.connect((m) => { log(m); setStatus(m.replace(/^Step \d\/5: /, '')); });
+      await strap.connect((m) => { log(m); const k = m.match(/^Step (\d)\/5/); if (k) setStatus(['', 'Choose your strap', 'Connecting…', 'Connecting…', 'Pairing…', 'Connected'][+k[1]]); });
     }
     if (stopLive) { await stopLive(); stopLive = null; }
     const ack = !!settings().ack;
     setStatus('Downloading from strap…');
     const res = await strap.syncHistory({ ack, onBatch: saveBatch,
-      onProgress: (p) => { setStatus(`Downloading… ${(p.records / 3600).toFixed(1)} h`); log(`Batch ${p.batches}: ${p.records} records`); } });
+      onProgress: (p) => { setStatus(`Downloading · ${(p.records / 3600).toFixed(1)} h`); log(`Batch ${p.batches}: ${p.records} records`); } });
     log(`Sync done: ${res.records} records, ${res.stopReason}`);
     store.set('lastSync', Math.round(Date.now() / 1000));
     await loadAll();
     stopLive = await strap.startLive((s) => { st.live = s; syncButton(); });
   } catch (e) {
     log(`Failed: ${e.message}`);
-    setStatus(/cancel/i.test(e.message) ? 'Connection cancelled' : `Sync failed: ${e.message}`);
+    setStatus(/cancel/i.test(e.message) ? 'Cancelled' : 'Sync failed · see Settings › log');
   }
   st.busy = false; syncButton();
-  if (!$('status').textContent.startsWith('Sync failed')) setStatus();
+  if (!/failed|Cancelled/.test($('status').textContent)) setStatus();
 };
 strap.addEventListener('disconnected', () => { st.live = null; stopLive = null; syncButton(); setStatus(); log('Strap disconnected'); });
 
@@ -157,14 +160,14 @@ function ring(key, label, value, frac, color) {
   const C = 2 * Math.PI * 44, on = st.ring === key;
   return `<button class="ring" data-ring="${key}" aria-pressed="${on}"><span class="r">
     <svg viewBox="0 0 104 104" aria-hidden="true"><circle cx="52" cy="52" r="44" fill="none" stroke="#1d232b" stroke-width="9"/>
-    <circle class="p" cx="52" cy="52" r="44" fill="none" stroke="${color}" stroke-width="9" stroke-linecap="round" stroke-dasharray="${(C * Math.max(0, Math.min(1, frac))).toFixed(1)} ${C.toFixed(1)}"/></svg>
+    <circle class="p${st.animate ? ' anim' : ''}" style="--c:${C.toFixed(1)}" cx="52" cy="52" r="44" fill="none" stroke="${color}" stroke-width="9" stroke-linecap="round" stroke-dasharray="${(C * Math.max(0, Math.min(1, frac))).toFixed(1)} ${C.toFixed(1)}"/></svg>
     <span class="v num">${esc(value)}</span></span><span class="l">${label}</span></button>`;
 }
 function actRow(a, i) {
-  const name = a.type ? sportName(a.type) : 'Activity';
-  const meta = `${clock(a.start)} · ${Math.round((a.end - a.start) / 60)} min${a.avgHr ? ' · avg ' + a.avgHr + ' bpm' : ''}${!a.type ? ' · tap to tag' : ''}`;
+  const name = a.type ? sportName(a.type) : 'Workout';
+  const meta = `${clock(a.start)} · ${Math.round((a.end - a.start) / 60)} min${a.avgHr ? ' · ' + a.avgHr + ' bpm' : ''}`;
   return `<button class="act" data-act="${i}"><span class="ico">${icon(a.type || 'other', 26)}</span>
-    <span style="flex:1"><b style="display:block">${esc(name)}</b><span class="meta">${esc(meta)}</span></span>
+    <span style="flex:1"><b style="display:block">${esc(name)}${a.type ? '' : '<span class="tag">Tag</span>'}</b><span class="meta">${esc(meta)}</span></span>
     <span class="s num"><b>${a.strain ?? '–'}</b><span class="meta">strain</span></span></button>`;
 }
 function home(I) {
@@ -177,14 +180,15 @@ function home(I) {
     sleep: [n ? `Sleep ${Math.round(n.perf * 100)}% of need` : 'Sleep', 'var(--violet)', n ? `${hm(n.asleep)} asleep of ${hm(n.need)} needed, ${clock(n.start)} to ${clock(n.end)}.` : 'No sleep found for this night yet.'],
   }[st.ring];
   const running = store.get('running', null);
-  return `<div class="rings">${ring('rec', 'RECOVERY', r != null ? r + '%' : '–', (r || 0) / 100, recColor(r))}
+  const welcome = !st.records ? `<div class="welcome"><h2>Welcome to Pulse</h2><div class="meta">Your strap talks to this page directly. No other app needed.</div><ol><li>Wear the strap tonight.</li><li>In the morning, tap <b>Connect</b> at the top and pick your strap.</li><li>Recovery appears after 4 nights, when your own baseline is set.</li></ol></div>` : '';
+  return `${welcome}<div class="rings">${ring('rec', 'RECOVERY', r != null ? r + '%' : '–', (r || 0) / 100, recColor(r))}
     ${ring('strain', 'STRAIN', I.str.strain.toFixed(1), I.str.strain / 21, 'var(--coral)')}
     ${ring('sleep', 'SLEEP', n ? Math.round(n.perf * 100) + '%' : '–', n?.perf || 0, 'var(--violet)')}</div>
   <div class="card"><h3 style="color:${detail[1]}">${esc(detail[0])}</h3><div>${esc(detail[2])}</div></div>
-  ${running ? `<div class="timer"><span class="ico">${icon(running.type, 26)}</span><span style="flex:1"><b class="num" id="timer">0:00</b><div class="meta">${esc(sportName(running.type))} running since ${clock(running.start)}</div></span><button class="btn" id="stopAct" style="width:auto">Stop</button></div>` : ''}
+  ${running ? `<div class="timer"><span class="ico">${icon(running.type, 26)}</span><span style="flex:1"><b class="num" id="timer">0:00</b><div class="meta">${esc(sportName(running.type))} running since ${clock(running.start)}</div></span><button class="btn" id="stopAct" style="width:auto;display:flex;gap:6px;align-items:center">${svg('stop', 18, 2)}Stop</button></div>` : ''}
   <div class="sec">Activities<small>${I.acts.length}</small></div>
   ${I.acts.length ? I.acts.map(actRow).join('') : '<div class="empty">Nothing yet. Start one below or it shows up after a sync.</div>'}
-  ${running || st.off ? '' : `<div class="sec">Start an activity</div><div class="sports">${SPORTS.map(([k, l]) => `<button data-start="${k}" aria-label="Start ${l}">${icon(k)}<span>${l.replace('Walking', 'Walk').replace('Running', 'Run').replace('Cycling', 'Cycle')}</span></button>`).join('')}</div>`}
+  ${running || st.off ? '' : `<div class="sec">Start an activity</div><div class="sports">${SPORTS.map(([k, l]) => `<button data-start="${k}" aria-label="Start ${l}">${icon(k)}<span>${short(l)}</span></button>`).join('')}</div>`}
   <div class="sec">Key metrics</div>
   <div class="list">${[['HRV', n?.hrv ? n.hrv + ' ms' : '–', I.rec.hrvAvg ? 'avg ' + I.rec.hrvAvg : ''], ['Resting heart rate', n?.rhr ? n.rhr + ' bpm' : '–', I.rec.rhrAvg ? 'avg ' + I.rec.rhrAvg : ''],
     ['Hours of sleep', n ? hm(n.asleep) : '–', n ? 'need ' + hm(n.need) : ''], ['Max heart rate today', I.mins.length ? Math.round(Math.max(...I.mins.map((m) => m.hr))) + ' bpm' : '–', '']]
@@ -242,20 +246,23 @@ function journalView(I) {
 }
 
 function render() {
-  $('tabs').innerHTML = TABS.map(([k, l, p]) => `<button data-tab="${k}" ${st.tab === k ? 'aria-current="page"' : ''}><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${p}"/></svg>${l}</button>`).join('');
-  $('dayLabel').textContent = st.off === 0 ? 'TODAY' : st.off === 1 ? 'YESTERDAY' : (() => { const d = new Date(); d.setDate(d.getDate() - st.off); return d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' }).toUpperCase(); })();
+  $('tabs').innerHTML = TABS.map(([k, l]) => `<button data-tab="${k}" ${st.tab === k ? 'aria-current="page"' : ''}>${svg(k, 24, st.tab === k ? 2.2 : 1.8)}${l}</button>`).join('');
+  $('dayLabel').textContent = st.off === 0 ? 'Today' : st.off === 1 ? 'Yesterday' : (() => { const d = new Date(); d.setDate(d.getDate() - st.off); return d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' }); })();
   $('next').disabled = st.off === 0;
-  if (st.loading) { $('view').innerHTML = '<div class="empty" style="text-align:center;padding-top:40px">Loading your data…</div>'; return; }
+  if (st.loading) { $('view').innerHTML = `<div class="rings">${'<div class="skel" style="height:136px"></div>'.repeat(3)}</div><div class="skel" style="height:92px"></div><div class="skel" style="height:68px"></div><div class="skel" style="height:68px"></div>`; return; }
   const I = dayInfo(); st.I = I;
   $('view').innerHTML = { home, sleep: sleepView, strain: strainView, trends: trendsView, journal: journalView }[st.tab](I);
-  $('view').toggleAttribute('data-trends', st.tab === 'trends');
+  $('view').classList.toggle('fade', !!st.fade);
+  st.fade = false; st.animate = false;
   tick();
 }
 
 // ── Events ─────────────────────────────────────────────────────────────────
-$('prev').onclick = () => { st.off++; render(); };
-$('next').onclick = () => { st.off = Math.max(0, st.off - 1); render(); };
-$('tabs').onclick = (e) => { const b = e.target.closest('[data-tab]'); if (b) { st.tab = b.dataset.tab; render(); $('view').scrollTop = 0; } };
+$('prev').onclick = () => { st.off++; st.fade = st.animate = true; render(); };
+$('next').onclick = () => { st.off = Math.max(0, st.off - 1); st.fade = st.animate = true; render(); };
+$('tabs').onclick = (e) => { const b = e.target.closest('[data-tab]'); if (b && b.dataset.tab !== st.tab) { st.tab = b.dataset.tab; st.fade = true; st.animate = st.tab === 'home'; render(); $('view').scrollTop = 0; } };
+for (const d of document.querySelectorAll('dialog')) d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
+for (const e of document.querySelectorAll('[data-i]')) e.outerHTML = svg(e.dataset.i, 22, 2);
 $('view').onclick = (e) => {
   const t = e.target.closest('button'); if (!t) return;
   if (t.dataset.ring) { st.ring = t.dataset.ring; render(); }
@@ -276,9 +283,9 @@ $('view').onclick = (e) => {
   }
 };
 function showTagger() {
-  const a = st.tagging, d = document.createElement('dialog');
-  d.innerHTML = `<h2 style="margin:0 0 12px;font-family:'Space Grotesk',sans-serif">What was this?</h2><div class="meta" style="margin-bottom:12px">${clock(a.start)} · ${Math.round((a.end - a.start) / 60)} min</div>
-    <div class="sports">${SPORTS.map(([k, l]) => `<button data-tag="${k}" aria-label="${l}">${icon(k)}<span>${l.slice(0, 6)}</span></button>`).join('')}</div>
+  const a = st.tagging, d = document.createElement('dialog'); d.className = 'sheet';
+  d.innerHTML = `<div class="grab"></div><h2>What was this?</h2><div class="meta" style="margin-bottom:12px">${clock(a.start)} · ${Math.round((a.end - a.start) / 60)} min</div>
+    <div class="sports">${SPORTS.map(([k, l]) => `<button data-tag="${k}" aria-label="${l}">${icon(k)}<span>${short(l)}</span></button>`).join('')}</div>
     <button class="btn sec2" style="margin-top:14px" data-tag="">Cancel</button>`;
   document.body.append(d); d.showModal();
   d.onclick = (e) => { const b = e.target.closest('[data-tag]'); if (!b) return; if (b.dataset.tag) { const tags = store.get('tags', {}); tags[a.start] = b.dataset.tag; store.set('tags', tags); } d.close(); d.remove(); render(); };
@@ -293,5 +300,5 @@ function tick() {
 
 navigator.storage?.persist?.().then((ok) => log(`Storage kept by browser: ${ok ? 'yes' : 'not guaranteed, export raw data on the test page after each sync'}`));
 if (!WhoopStrap.isSupported()) setStatus('No Bluetooth here. On iPhone, open this page in Bluefy.');
-render(); syncButton();
+fromCache(); render(); syncButton(); setStatus();
 loadAll().catch((e) => { st.loading = false; setStatus(`Could not read stored data: ${e.message}`); render(); });

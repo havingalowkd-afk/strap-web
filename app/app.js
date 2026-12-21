@@ -81,11 +81,12 @@ async function loadAll() {
 }
 
 // ── Settings ───────────────────────────────────────────────────────────────
-const settings = () => store.get('settings', { age: 35, maxhr: null, ack: false });
+// v2: full sync (free strap memory after a verified save) is the default since the first phone ack sync passed on 2026-12-21.
+const settings = () => { const x = store.get('settings', { age: 35, maxhr: null, ack: true }); if (!x.v) { x.ack = true; x.v = 2; store.set('settings', x); } return x; };
 const maxHr = () => settings().maxhr || S.maxHrFor(settings().age || 35);
 $('btnSettings').onclick = () => { const s = settings(); $('age').value = s.age ?? ''; $('maxhr').value = s.maxhr ?? ''; $('ack').checked = !!s.ack; $('settings').showModal(); };
 $('closeSettings').onclick = () => {
-  store.set('settings', { age: +$('age').value || 35, maxhr: +$('maxhr').value || null, ack: $('ack').checked });
+  store.set('settings', { v: 2, age: +$('age').value || 35, maxhr: +$('maxhr').value || null, ack: $('ack').checked });
   $('settings').close(); render();
 };
 

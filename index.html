@@ -58,7 +58,7 @@
   <div class="row"><span>Covers</span><span id="span">–</span></div>
   <div class="row"><span>Last sync</span><span id="lastSync">–</span></div>
   <label><input type="checkbox" id="ack"> Download everything and let the strap free its memory (raw data is kept here, export it after each sync)</label>
-  <button id="btnSync" disabled>Sync now</button>
+  <button id="btnSync">Sync now</button>
   <button id="btnCsv" class="secondary">Export CSV</button>
   <button id="btnRaw" class="secondary">Export raw frames</button>
 </section>
@@ -157,12 +157,14 @@ $('btnLive').onclick = async () => {
 };
 
 $('btnSync').onclick = async () => {
+  if (!strap.connected) { log('Not connected: tap Connect strap first'); return; }
   if (stopLive) { await stopLive(); stopLive = null; $('btnLive').textContent = 'Start live'; }
   $('btnSync').disabled = true;
   try {
     log($('ack').checked ? 'Sync: downloading everything' : 'Sync: read-only, first batch');
     const res = await strap.syncHistory({
       ack: $('ack').checked,
+      log,
       onBatch: (recs, frames) => saveBatch(recs, frames),   // saved BEFORE the strap is told to delete
       onProgress: (p) => log(`Batch ${p.batches}: ${p.records} records (${p.frames}${p.announced ? ' of ' + p.announced : ''} frames)`),
     });

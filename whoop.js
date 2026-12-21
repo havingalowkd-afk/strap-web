@@ -292,9 +292,13 @@ export class WhoopStrap extends EventTarget {
 
   onFrame(fn) { this.handlers.add(fn); return () => this.handlers.delete(fn); }
 
-  async writeRaw(bytes) {
-    if (this.cmdTo.writeValueWithResponse) await this.cmdTo.writeValueWithResponse(bytes);
-    else await this.cmdTo.writeValue(bytes);
+  async writeRaw(bytes, ms = 10000) {
+    if (!this.connected) throw new Error('strap not connected');
+    const w = this.cmdTo.writeValueWithResponse ? this.cmdTo.writeValueWithResponse(bytes) : this.cmdTo.writeValue(bytes);
+    let t;
+    try {
+      await Promise.race([w, new Promise((_, rej) => { t = setTimeout(() => rej(new Error(`write to strap timed out after ${ms / 1000} s`)), ms); })]);
+    } finally { clearTimeout(t); }
   }
 
   async send(opcode, payload = [0x00]) {
@@ -342,9 +346,11 @@ export class WhoopStrap extends EventTarget {
   // including records and fields we can't decode yet. A batch is never
   // acknowledged if a frame was damaged, fewer frames arrived than the strap
   // announced, or onBatch failed. Returns a summary.
-  async syncHistory({ ack = false, onBatch, onProgress, idleMs = 30000 } = {}) {
+  async syncHistory({ ack = false, onBatch, onProgress, idleMs = 30000, log = () => {} } = {}) {
+    log('reading strap clock');
     const strapNow = await this.readClock();
     if (strapNow === null) throw new Error('Could not read the strap clock');
+    log(`strap clock ${new Date(strapNow * 1000).toLocaleString()}`);
     const offset = Math.round(Date.now() / 1000) - strapNow;
     if (Math.abs(offset) > 5 && !(await this.setClock())) throw new Error('Could not set the strap clock');
 
@@ -375,6 +381,7 @@ export class WhoopStrap extends EventTarget {
       await sleep(120);
     }
 
+    log('asked the strap for stored data, waiting for the first batch');
     let ackSeq = 5, badAtStart = this.asm.data.badFrames, stopReason = 'complete';
     try {
       while (!done && this.connected) {

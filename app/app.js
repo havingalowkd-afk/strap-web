@@ -49,7 +49,7 @@ async function saveBatch(recs, frames) {
 function fromCache() {
   const c = store.get('cache', null);
   if (!c) return false;
-  st.minutes = c.minutes; st.nights = c.nights; st.records = c.records; st.loading = false; st.animate = true;
+  st.minutes = c.minutes; st.nights = c.nights; st.records = c.records; st.learnedMax = c.learnedMax || null; st.loading = false; st.animate = true;
   return true;
 }
 async function loadAll() {
@@ -70,10 +70,11 @@ async function loadAll() {
   });
   st.records = n;
   st.minutes = b.finish();
-  st.nights = S.nights(S.findSleeps(st.minutes));
+  st.learnedMax = S.learnedMaxHr(st.minutes);
+  st.nights = S.enrichNights(S.nights(S.findSleeps(st.minutes)), st.minutes, maxHr());
   st.loading = false; st.refreshing = false; st.animate = true;
   const since = Date.now() / 1000 - 3 * 86400;
-  store.set('cache', { records: n, nights: st.nights.slice(-60),
+  store.set('cache', { records: n, nights: st.nights.slice(-60), learnedMax: st.learnedMax,
     minutes: st.minutes.filter((m) => m.t > since).map((m) => ({ t: m.t, hr: m.hr, motion: m.motion, n: m.n, rr: [] })) });
   $('storeInfo').textContent = `${(n / 3600).toFixed(1)} hours, ${st.nights.length} night${st.nights.length === 1 ? '' : 's'}`;
   setStatus();
@@ -83,11 +84,16 @@ async function loadAll() {
 // ── Settings ───────────────────────────────────────────────────────────────
 // v2: full sync (free strap memory after a verified save) is the default since the first phone ack sync passed on 2026-12-21.
 const settings = () => { const x = store.get('settings', { age: 35, maxhr: null, ack: true }); if (!x.v) { x.ack = true; x.v = 2; store.set('settings', x); } return x; };
-const maxHr = () => settings().maxhr || S.maxHrFor(settings().age || 35);
-$('btnSettings').onclick = () => { const s = settings(); $('age').value = s.age ?? ''; $('maxhr').value = s.maxhr ?? ''; $('ack').checked = !!s.ack; $('settings').showModal(); };
+// Max HR: the entered value, else the higher of the age formula and the highest clean minute seen (v0.2).
+const maxHr = () => settings().maxhr || Math.max(S.maxHrFor(settings().age || 35), st.learnedMax || 0);
+const profile = () => { const s = settings(); return { sex: s.sex || null, weight: s.weight || null, height: s.height || null, age: s.age || 35 }; };
+$('btnSettings').onclick = () => { const s = settings(); $('age').value = s.age ?? ''; $('sex').value = s.sex || ''; $('weight').value = s.weight ?? ''; $('height').value = s.height ?? ''; $('maxhr').value = s.maxhr ?? ''; $('maxhr').placeholder = `auto · ${Math.max(S.maxHrFor(s.age || 35), st.learnedMax || 0)}`; $('ack').checked = !!s.ack; $('settings').showModal(); };
 $('closeSettings').onclick = () => {
-  store.set('settings', { v: 2, age: +$('age').value || 35, maxhr: +$('maxhr').value || null, ack: $('ack').checked });
-  $('settings').close(); render();
+  const before = JSON.stringify(settings());
+  store.set('settings', { v: 2, age: +$('age').value || 35, sex: $('sex').value || null, weight: +$('weight').value || null, height: +$('height').value || null, maxhr: +$('maxhr').value || null, ack: $('ack').checked });
+  $('settings').close();
+  // age and max HR change strain, and strain changes sleep need: recompute the nights
+  if (before !== JSON.stringify(settings()) && st.records) loadAll().catch(() => render()); else render();
 };
 
 // ── Strap connection ───────────────────────────────────────────────────────
@@ -171,7 +177,10 @@ function dayInfo() {
     const s = S.strain(w, rhr, maxHr());
     return { ...m, manual: true, strain: w.length ? s.strain : null, avgHr: w.length ? Math.round(w.reduce((a, x) => a + x.hr, 0) / w.length) : null };
   }), ...detected].sort((a, b) => a.start - b.start);
-  return { day, night, earlier, rec, rhr, mins, str, acts };
+  const cal = S.calories(mins, profile(), rhr, maxHr(), st.nights);
+  const stress = S.stressDay(st.minutes, mins, st.nights);
+  const vo2 = S.vo2max(st.nights.filter((x) => x.day <= day), maxHr());
+  return { day, night, earlier, rec, rhr, mins, str, acts, cal, stress, vo2 };
 }
 const recColor = (v) => v == null ? '#2a2a2e' : v >= 67 ? 'var(--good)' : v >= 34 ? 'var(--mid)' : 'var(--low)';
 // Tiny trend line for a metric tile: last 7 nights, current one highlighted.
@@ -209,7 +218,7 @@ function home(I) {
     rec: [recTxt, recColor(r), r != null ? `HRV ${n.hrv} ms vs ${I.rec.hrvAvg} average, resting HR ${n.rhr} vs ${I.rec.rhrAvg}. ${r >= 67 ? 'Good day to push.' : r >= 34 ? 'Moderate day, train with care.' : 'Take it easy today.'}`
       : n ? `Calibrating: ${I.rec.calibrating} of 4 earlier nights recorded. Keep wearing the strap at night.` : 'No sleep found for this night yet. Wear the strap overnight and sync in the morning.'],
     strain: [`Strain ${I.str.strain} of 21`, 'var(--coral)', I.acts.length ? `${I.acts.length} activit${I.acts.length > 1 ? 'ies' : 'y'} so far. Strain counts time above 30% of your heart-rate reserve (max HR ${maxHr()}).` : 'No workouts detected yet. Strain counts time above 30% of your heart-rate reserve.'],
-    sleep: [n ? `Sleep ${Math.round(n.perf * 100)}% of need` : 'Sleep', 'var(--violet)', n ? `${hm(n.asleep)} asleep of ${hm(n.need)} needed, ${clock(n.start)} to ${clock(n.end)}.` : 'No sleep found for this night yet.'],
+    sleep: [n ? `Sleep performance ${Math.round(n.perf * 100)}%` : 'Sleep', 'var(--violet)', n ? `${hm(n.asleep)} asleep of ${hm(n.need)} needed, ${clock(n.start)} to ${clock(n.end)}.${n.consistency != null ? ` Consistency ${n.consistency}%,` : ''} efficiency ${Math.round(n.efficiency * 100)}%.` : 'No sleep found for this night yet.'],
   }[st.ring];
   const running = store.get('running', null);
   const welcome = !st.records ? `<div class="welcome"><h2>Welcome to Pulse</h2><div class="meta">Your strap talks to this page directly. No other app needed.</div><ol><li>Wear the strap tonight.</li><li>In the morning, tap <b>Connect</b> at the top and pick your strap.</li><li>Recovery appears after 4 nights, when your own baseline is set.</li></ol></div>` : '';
@@ -231,13 +240,17 @@ function home(I) {
     return [
       tile('HRV', n?.hrv ?? '–', 'ms', dir(n?.hrv, I.rec.hrvAvg) || 'needs 4 nights for average', spark(upto.map((x) => x.hrv), 'var(--ink2)'), good(n?.hrv, I.rec.hrvAvg, true)),
       tile('Resting HR', n?.rhr ?? '–', 'bpm', dir(n?.rhr, I.rec.rhrAvg) || 'needs 4 nights for average', spark(upto.map((x) => x.rhr), 'var(--ink2)'), good(n?.rhr, I.rec.rhrAvg, false)),
-      tile('Sleep', n ? hm(n.asleep) : '–', 'h', n ? `${Math.round(n.perf * 100)}% of ${hm(n.need)} need` : 'no night yet', spark(upto.map((x) => x.asleep), 'var(--violet)')),
+      tile('Sleep', n ? hm(n.asleep) : '–', 'h', n ? `need ${hm(n.need)}` : 'no night yet', spark(upto.map((x) => x.asleep), 'var(--violet)')),
+      tile('Respiratory rate', n?.resp ?? '–', '/min', n?.resp ? (I.rec.respAvg ? `${Math.abs(n.resp - I.rec.respAvg).toFixed(1)} ${n.resp >= I.rec.respAvg ? 'above' : 'below'} average` : 'needs 4 nights for average') : 'needs still sleep with clean beats', spark(upto.map((x) => x.resp), 'var(--ink2)'), n?.resp && I.rec.respAvg && n.resp - I.rec.respAvg >= 1 ? 'var(--low)' : null),
+      tile('Calories', I.cal ? I.cal.total.toLocaleString() : '–', 'kcal', I.cal ? `${I.cal.active} active` : 'add weight, height, sex in Settings', ''),
+      tile('Stress', I.stress?.avg != null ? I.stress.avg.toFixed(1) : '–', 'of 3', I.stress ? (I.stress.avg != null ? `${I.stress.high} min high · still, awake time only` : 'no still, awake time yet on this day') : 'needs 2 h of still, awake time first', ''),
+      tile('VO2 max', I.vo2 ?? '–', 'ml/kg/min', I.vo2 ? `range ${Math.round(I.vo2 - 5)} to ${Math.round(I.vo2 + 5)} · ${settings().maxhr ? 'entered' : 'estimated'} max HR` : 'needs 3 nights', ''),
       st.off === 0 && st.live?.hr && strap.connected
         ? tile('Heart rate', st.live.hr, 'bpm', `live · max today ${maxToday ?? '–'}`, '', 'var(--coral2)')
         : tile('Max HR today', maxToday ?? '–', 'bpm', `${Math.round(maxToday ? maxToday / maxHr() * 100 : 0)}% of max ${maxHr()}`, ''),
     ].join('');
   })()}</div>
-  <div class="meta">Our own models: recovery ${S.MODEL.recovery}, strain ${S.MODEL.strain}, sleep ${S.MODEL.sleep}. Estimates, not medical advice.</div>`;
+  <div class="meta">Our own models: recovery ${S.MODEL.recovery}, strain ${S.MODEL.strain}, sleep ${S.MODEL.sleep}, respiration ${S.MODEL.resp}, VO2 max ${S.MODEL.vo2}, calories ${S.MODEL.calories}, stress ${S.MODEL.stress}. Estimates, not medical advice.</div>`;
 }
 function sleepView(I) {
   const n = I.night;
@@ -245,7 +258,16 @@ function sleepView(I) {
   const span = n.end - n.start, col = { awake: '#9aa3ae', rem: '#b3a9ff', light: '#8f80ff', deep: '#4b3cc4' };
   const lanes = ['awake', 'rem', 'light', 'deep'].map((k) => `<div class="lane"><span>${k === 'rem' ? 'REM' : k[0].toUpperCase() + k.slice(1)}</span><div>${n.stages.filter((s) => s[0] === k).map((s) => `<i style="left:${((s[1] - n.start) / span * 100).toFixed(2)}%;width:${((s[2] - s[1]) / span * 100).toFixed(2)}%;background:${col[k]}"></i>`).join('')}</div></div>`).join('');
   return `<div class="card" style="background:#1b1830"><h3 style="color:var(--violet)">${clock(n.start)} to ${clock(n.end)}</h3>
-    <div><span class="num" style="font-size:52px;line-height:1">${hm(n.asleep)}</span> <span class="meta">asleep · ${Math.round(n.perf * 100)}% of ${hm(n.need)} need</span></div></div>
+    <div><span class="num" style="font-size:52px;line-height:1">${hm(n.asleep)}</span> <span class="meta">asleep · performance ${Math.round(n.perf * 100)}%</span></div></div>
+  <div class="list">${[
+    ['Sleep need', hm(n.need), n.needBase != null ? `7:30 base${n.needBase > 450 ? ` + ${hm(n.needBase - 450)} for strain` : ''}${n.need > n.needBase ? ` + ${hm(n.need - n.needBase)} for debt` : ''}` : ''],
+    ['Sufficiency', Math.round((n.sufficiency ?? n.perf) * 100) + '%', 'asleep vs need'],
+    ['Consistency', n.consistency != null ? n.consistency + '%' : '–', n.consistency != null ? 'bed and wake time vs last 4 nights' : 'needs 2 earlier nights'],
+    ['Efficiency', Math.round(n.efficiency * 100) + '%', 'asleep vs in bed'],
+    ['Wake-ups', n.wakeups ?? '–', '2 min or longer'],
+    ['Sleep debt', n.debt != null ? hm(n.debt) : '–', 'last 7 nights'],
+    ['Respiratory rate', n.resp ? n.resp + ' /min' : '–', n.resp ? 'from heartbeat rhythm' : 'not enough clean beats'],
+  ].map(([a, v, m]) => `<div class="row"><span>${a}${m ? `<span class="meta" style="display:block">${esc(m)}</span>` : ''}</span><b class="num">${esc(v)}</b></div>`).join('')}</div>
   <div class="card"><h3>Stages (estimate)</h3>${lanes}</div>
   <div class="list">${[['Deep', n.counts.deep], ['REM', n.counts.rem], ['Light', n.counts.light], ['Awake in bed', n.counts.awake]].map(([a, m]) => `<div class="row"><span>${a}</span><span><b class="num">${hm(m)}</b> <span class="meta">${a.startsWith('Awake') ? '' : Math.round(m / n.asleep * 100) + '%'}</span></span></div>`).join('')}</div>
   <div class="meta">Stages come from movement and heart rate only, so treat them as a rough guide.</div>`;
@@ -253,18 +275,18 @@ function sleepView(I) {
 function strainView(I) {
   const z = I.str.zones, zmax = Math.max(1, ...z), mh = maxHr();
   return `<div class="card" style="background:#24140f"><h3 style="color:var(--coral2)">Day strain</h3>
-    <div><span class="num" style="font-size:52px;line-height:1">${I.str.strain.toFixed(1)}</span> <span class="meta">of 21 · max HR ${mh}</span></div></div>
-  <div class="card"><h3>Heart-rate zones</h3>${z.map((m, i) => `<div class="zone"><span>Z${i + 1} · ${50 + i * 10}%+</span><div><i style="width:${Math.round(m / zmax * 100)}%"></i></div><b>${m} min</b></div>`).join('')}</div>
+    <div><span class="num" style="font-size:52px;line-height:1">${I.str.strain.toFixed(1)}</span> <span class="meta">of 21 · max HR ${mh}${I.cal ? ` · ${I.cal.total.toLocaleString()} kcal` : ''}</span></div></div>
+  <div class="card"><h3>Heart-rate zones</h3><div class="meta" style="margin:-4px 0 8px">Steps of 10% of your heart-rate reserve, from 50%</div>${z.map((m, i) => `<div class="zone"><span>Z${i + 1} · ${Math.round(I.rhr + (mh - I.rhr) * (0.5 + i / 10))}+ bpm</span><div><i style="width:${Math.round(m / zmax * 100)}%"></i></div><b>${m} min</b></div>`).join('')}</div>
   <div class="sec">Activities<small>${I.acts.length}</small></div>
   ${I.acts.length ? I.acts.map(actRow).join('') : '<div class="empty">No activities on this day.</div>'}`;
 }
 function trendsView() {
   const last = st.nights.slice(-14);
   if (!last.length) return '<div class="card empty">Trends appear after the first nights are synced.</div>';
-  const pick = { rec: ['Recovery', (n, i) => S.recovery(n, st.nights.slice(0, st.nights.indexOf(n))).score], hrv: ['HRV', (n) => n.hrv], rhr: ['RHR', (n) => n.rhr], sleep: ['Sleep', (n) => +(n.asleep / 60).toFixed(1)] };
+  const pick = { rec: ['Recovery', (n, i) => S.recovery(n, st.nights.slice(0, st.nights.indexOf(n))).score], hrv: ['HRV', (n) => n.hrv], rhr: ['RHR', (n) => n.rhr], resp: ['Resp.', (n) => n.resp], sleep: ['Sleep', (n) => +(n.asleep / 60).toFixed(1)] };
   const vals = last.map(pick[st.metric][1]), ok = vals.filter((v) => v != null);
   const lo = Math.min(...ok), hi = Math.max(...ok);
-  const color = (v) => st.metric === 'rec' ? recColor(v) : { hrv: 'var(--blue)', rhr: 'var(--coral)', sleep: 'var(--violet)' }[st.metric];
+  const color = (v) => st.metric === 'rec' ? recColor(v) : { hrv: 'var(--blue)', rhr: 'var(--coral)', resp: 'var(--blue)', sleep: 'var(--violet)' }[st.metric];
   return `<div class="pills">${Object.entries(pick).map(([k, [l]]) => `<button class="pill" data-metric="${k}" aria-pressed="${st.metric === k}">${l}</button>`).join('')}</div>
   <div class="card"><h3>Last ${last.length} nights${ok.length ? ' · average ' + (ok.reduce((a, b) => a + b, 0) / ok.length).toFixed(st.metric === 'sleep' ? 1 : 0) : ''}</h3>
     <div class="bars">${vals.map((v) => `<div>${v ?? '–'}<i style="height:${v == null ? 2 : Math.round(20 + (hi > lo ? (v - lo) / (hi - lo) : 0.5) * 70)}%;background:${v == null ? '#3a414a' : color(v)}"></i></div>`).join('')}</div>

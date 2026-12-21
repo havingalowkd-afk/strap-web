@@ -123,7 +123,7 @@ button:active{transform:scale(.97)}
 .group label,.group .gl{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:0;padding:12px 14px;min-height:52px;border-bottom:1px solid var(--line);color:var(--ink);text-decoration:none}
 .group>:last-child{border-bottom:0}
 .group small{display:block;font-size:12px;color:var(--ink3);margin-top:2px}
-.group input[type=number]{width:84px;text-align:right;background:#0b0d10;border:1px solid #2a3039;border-radius:10px;padding:8px 10px;font:16px Inter,sans-serif;color:var(--ink)}
+.group input[type=number],.group select{width:84px;text-align:right;background:#0b0d10;border:1px solid #2a3039;border-radius:10px;padding:8px 10px;font:16px Inter,sans-serif;color:var(--ink)}
 .switch{appearance:none;-webkit-appearance:none;width:51px!important;height:31px!important;border-radius:16px;background:#3a414a;position:relative;flex:none;transition:background .2s;margin:0}
 .switch::after{content:'';position:absolute;top:2px;left:2px;width:27px;height:27px;border-radius:50%;background:#fff;transition:transform .2s}
 .switch:checked{background:var(--green)}.switch:checked::after{transform:translateX(20px)}
@@ -195,7 +195,10 @@ main::-webkit-scrollbar{display:none}
   <div class="meta">Data stays on this phone. Scores are our own first models.</div>
   <div class="group">
     <label for="age"><span>Age</span><input type="number" id="age" min="10" max="99" inputmode="numeric"></label>
-    <label for="maxhr"><span>Max heart rate<small>Blank = estimated from age</small></span><input type="number" id="maxhr" min="120" max="230" inputmode="numeric" placeholder="auto"></label>
+    <label for="sex"><span>Sex<small>For calories</small></span><select id="sex"><option value="">–</option><option value="m">Male</option><option value="f">Female</option></select></label>
+    <label for="weight"><span>Weight<small>kg, for calories</small></span><input type="number" id="weight" min="30" max="250" inputmode="decimal"></label>
+    <label for="height"><span>Height<small>cm, for calories</small></span><input type="number" id="height" min="120" max="230" inputmode="numeric"></label>
+    <label for="maxhr"><span>Max heart rate<small>Blank = higher of age formula and your highest minute</small></span><input type="number" id="maxhr" min="120" max="230" inputmode="numeric" placeholder="auto"></label>
   </div>
   <div class="group">
     <label for="ack"><span>Free strap memory after sync<small>On: the strap deletes each batch only after it is safely saved here. Off: only the oldest data is read.</small></span><input type="checkbox" id="ack" class="switch"></label>

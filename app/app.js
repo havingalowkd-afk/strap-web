@@ -111,19 +111,14 @@ function setStatus(msg) {
   $('status').textContent = (st.refreshing ? 'Updating…' : strap.connected ? `Connected${when ? ' · synced ' + when : ''}` : when ? `Synced ${when}` : 'Not synced yet');
 }
 // Strap battery: last known level, read after connect and sync (needs strap.readBattery from whoop.js).
-// Top right shows the battery while connected; the status line shows live HR then,
-// or the last known battery while offline.
+// Top right shows the strap battery: green live, grey last known, red at 20% or below.
 function battery() {
   const b = store.get('battery', null);
   if (!b || b.percent == null) return null;
   const p = Math.round(b.percent);
   return { p, icon: b.charging ? 'batcharge' : p > 75 ? 'bat4' : p > 50 ? 'bat3' : p > 20 ? 'bat2' : 'bat1', low: p <= 20 && !b.charging, at: b.at };
 }
-function statusPre() {
-  const sep = '<span class="bsep">·</span>';
-  if (strap.connected && st.live?.hr) { $('statusPre').innerHTML = `<span class="lhr" aria-label="Live heart rate">${svg('heart', 14, 2.2)}${st.live.hr}</span>${sep}`; return; }
-  $('statusPre').innerHTML = '';
-}
+function statusPre() { $('statusPre').innerHTML = ''; } // live HR no longer in the header (green battery shows live)
 async function readBattery() {
   try {
     const r = await strap.readBattery?.();

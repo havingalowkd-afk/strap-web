@@ -187,6 +187,11 @@ function withLive(mins) {
 }
 
 // ── Derived numbers for the selected day ───────────────────────────────────
+// A tag sticks to its activity even if a later sync moves the detected start a little.
+function tagNear(tags, a) {
+  const k = Object.keys(tags).map(Number).find((t) => t >= a.start - 600 && t < a.end);
+  return k != null ? tags[k] : null;
+}
 function dayInfo() {
   const d = new Date(); d.setDate(d.getDate() - st.off);
   const day = S.dayKey(d.getTime() / 1000);
@@ -201,7 +206,7 @@ function dayInfo() {
   const manual = store.get('acts', []).filter((a) => S.dayKey(a.start) === day);
   const tags = store.get('tags', {});
   const detected = S.detectActivities(mins, rhr, maxHr()).filter((a) => !manual.some((m) => m.start < a.end && m.end > a.start))
-    .map((a) => ({ ...a, type: tags[a.start] || null }));
+    .map((a) => ({ ...a, type: tags[a.start] || tagNear(tags, a) }));
   const acts = [...manual.map((m) => {
     const w = mins.filter((x) => x.t >= m.start && x.t < m.end);
     const s = S.strain(w, rhr, maxHr());
@@ -238,7 +243,7 @@ function ring(key, label, value, frac, color) {
     <span class="v num"${String(value).length > 3 ? ' style="font-size:22px"' : ''}>${esc(value)}</span></span><span class="l">${label}</span></button>`;
 }
 function actRow(a, i) {
-  const name = a.type ? sportName(a.type) : 'Workout';
+  const name = a.type ? sportName(a.type) : a.light ? 'Movement' : 'Workout';
   const meta = `${clock(a.start)} · ${Math.round((a.end - a.start) / 60)} min${a.avgHr ? ' · ' + a.avgHr + ' bpm' : ''}`;
   return `<button class="act" data-act="${i}"><span class="ico">${icon(a.type || 'other', 26)}</span>
     <span style="flex:1"><b style="display:block">${esc(name)}${a.type ? '' : '<span class="tag">Tag</span>'}</b><span class="meta">${esc(meta)}</span></span>
@@ -261,8 +266,8 @@ function home(I) {
     ${ring('sleep', 'SLEEP', n ? Math.round(n.perf * 100) + '%' : '–', n?.perf || 0, 'var(--violet)')}</div>
   <div class="card"><h3 style="color:${detail[1]}">${esc(detail[0])}</h3><div>${esc(detail[2])}</div><button class="more" data-dd="${{ rec: 'rec', strain: 'strain', sleep: 'perf' }[st.ring]}">See history${svg('right', 14, 2)}</button></div>
   ${running ? `<div class="timer"><span class="ico">${icon(running.type, 26)}</span><span style="flex:1"><b class="num" id="timer">0:00</b><div class="meta">${esc(sportName(running.type))} running since ${clock(running.start)}</div></span><button class="btn" id="stopAct" style="width:auto;display:flex;gap:6px;align-items:center">${svg('stop', 18, 2)}Stop</button></div>` : ''}
-  <div class="sec">Activities<small>${I.acts.length}</small></div>
-  ${I.acts.length ? I.acts.map(actRow).join('') : '<div class="empty">Nothing yet. Start one below or it shows up after a sync.</div>'}
+  <div class="sec">Activities<small>${(() => { const u = I.acts.filter((x) => !x.manual && !x.type).length; return u ? `${u} to label · ${I.acts.length}` : I.acts.length; })()}</small></div>
+  ${I.acts.length ? I.acts.map(actRow).join('') : '<div class="empty">Nothing yet. Workouts and walks are found automatically after a sync, or start one below.</div>'}
   ${running || st.off ? '' : `<div class="sec">Start an activity</div><div class="sports">${SPORTS.map(([k, l]) => `<button data-start="${k}" aria-label="Start ${l}">${icon(k)}<span>${short(l)}</span></button>`).join('')}</div>`}
   <div class="sec">Key metrics<small>last 7 nights</small></div>
   <div class="tiles">${(() => {

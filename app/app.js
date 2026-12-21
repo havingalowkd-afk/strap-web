@@ -1,6 +1,7 @@
 // app.js — Pulse phone app on top of whoop.js. AGPL-3.0, like the rest of this repository.
 import { WhoopStrap } from '../whoop.js';
 import * as S from './scores.js';
+import * as A from './age.js';
 import { svg } from './icons.js';
 
 const $ = (id) => document.getElementById(id);
@@ -49,7 +50,7 @@ async function saveBatch(recs, frames) {
 function fromCache() {
   const c = store.get('cache', null);
   if (!c) return false;
-  st.minutes = c.minutes; st.nights = c.nights; st.records = c.records; st.learnedMax = c.learnedMax || null; st.loading = false; st.animate = true;
+  st.minutes = c.minutes; st.nights = c.nights; st.records = c.records; st.learnedMax = c.learnedMax || null; st.age = c.age || null; st.loading = false; st.animate = true;
   return true;
 }
 async function loadAll() {
@@ -72,9 +73,11 @@ async function loadAll() {
   st.minutes = b.finish();
   st.learnedMax = S.learnedMaxHr(st.minutes);
   st.nights = S.enrichNights(S.nights(S.findSleeps(st.minutes)), st.minutes, maxHr());
+  const measured = !!settings().maxhr || (st.learnedMax || 0) > S.maxHrFor(settings().age || 35);
+  try { st.age = A.fitnessAgeFromData(st.minutes, st.nights, profile(), maxHr(), measured); } catch (e) { st.age = null; log(`Fitness age failed: ${e.message}`); }
   st.loading = false; st.refreshing = false; st.animate = true;
   const since = Date.now() / 1000 - 3 * 86400;
-  store.set('cache', { records: n, nights: st.nights.slice(-60), learnedMax: st.learnedMax,
+  store.set('cache', { records: n, nights: st.nights.slice(-60), learnedMax: st.learnedMax, age: st.age,
     minutes: st.minutes.filter((m) => m.t > since).map((m) => ({ t: m.t, hr: m.hr, motion: m.motion, n: m.n, rr: [] })) });
   $('storeInfo').textContent = `${(n / 3600).toFixed(1)} hours, ${st.nights.length} night${st.nights.length === 1 ? '' : 's'}`;
   setStatus();
@@ -250,7 +253,22 @@ function home(I) {
         : tile('Max HR today', maxToday ?? '–', 'bpm', `${Math.round(maxToday ? maxToday / maxHr() * 100 : 0)}% of max ${maxHr()}`, ''),
     ].join('');
   })()}</div>
+  ${ageCard()}
   <div class="meta">Our own models: recovery ${S.MODEL.recovery}, strain ${S.MODEL.strain}, sleep ${S.MODEL.sleep}, respiration ${S.MODEL.resp}, VO2 max ${S.MODEL.vo2}, calories ${S.MODEL.calories}, stress ${S.MODEL.stress}. Estimates, not medical advice.</div>`;
+}
+function ageCard() {
+  const a = st.age;
+  if (!a) return '';
+  let body;
+  if (a.status === 'profile') body = '<div class="meta">Add sex, height and weight in Settings to see it.</div>';
+  else if (a.status === 'calibrating') body = `<div class="meta">Collecting data: ${a.nights} of ${a.need[0]} nights and ${a.days} of ${a.need[1]} full days (16 h worn). A first, preliminary number follows; the full one after 14 of each.</div>`;
+  else {
+    const band = a.band68 * (a.level === 'prelim' ? 1.5 : 1), p = a.parts;
+    const part = (l, y) => `<div class="row" style="display:flex;justify-content:space-between"><span>${l}</span><b class="num" style="white-space:nowrap;margin-left:12px;color:${y > 0.05 ? 'var(--low)' : y < -0.05 ? 'var(--good)' : 'var(--ink2)'}">${y > 0 ? '+' : ''}${y.toFixed(1)} y</b></div>`;
+    body = `<div><span class="num" style="font-size:44px;line-height:1">${a.fitnessAge.toFixed(1)}</span> <span class="meta">years · ±${band.toFixed(1)} · you are ${a.input.age}${a.level === 'prelim' ? ' · preliminary' : ''}${a.lowConfidence ? ' · low confidence' : ''}</span></div>
+    ${part(`Fitness · VO2 ${a.vo2.toFixed(1)} vs ${a.vo2Exp.toFixed(1)}`, p.crf)}${part(`Activity · ${a.input.metHoursWeek.toFixed(0)} MET-h/week`, p.act * A.C.W.act)}${part(`Sleep length · ${a.input.sleepHours.toFixed(1)} h`, p.sleep)}${part(`Regularity · SRI ${Math.round(a.input.sri)}`, p.sri)}`;
+  }
+  return `<div class="sec">Fitness age<small>model v0.1</small></div><div class="card">${body}</div>`;
 }
 function sleepView(I) {
   const n = I.night;

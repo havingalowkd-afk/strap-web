@@ -116,7 +116,7 @@ $('btnSync').onclick = async () => {
     if (stopLive) { await stopLive(); stopLive = null; }
     const ack = !!settings().ack;
     setStatus('Downloading from strap…');
-    const res = await strap.syncHistory({ ack, onBatch: saveBatch,
+    const res = await strap.syncHistory({ ack, onBatch: saveBatch, log,
       onProgress: (p) => { setStatus(`Downloading · ${(p.records / 3600).toFixed(1)} h`); log(`Batch ${p.batches}: ${p.records} records`); } });
     log(`Sync done: ${res.records} records, ${res.stopReason}`);
     store.set('readOnly', /read-only/.test(res.stopReason));

@@ -104,11 +104,26 @@ const strap = new WhoopStrap();
 let stopLive = null;
 function setStatus(msg) {
   if (!msg && !WhoopStrap.isSupported()) msg = 'Open in Bluefy to connect';
-  if (msg) { $('status').textContent = msg; return; }
+  if (msg) { $('status').innerHTML = batteryHtml() + esc(msg); return; }
   const last = store.get('lastSync', null);
   const when = last ? (S.dayKey(last) === S.dayKey(Date.now() / 1000) ? clock(last) : new Date(last * 1000).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })) : null;
-  $('status').textContent = st.refreshing ? 'Updating…' : strap.connected ? `Connected${when ? ' · synced ' + when : ''}` : when ? `Synced ${when}` : 'Not synced yet';
+  $('status').innerHTML = batteryHtml() + esc(st.refreshing ? 'Updating…' : strap.connected ? `Connected${when ? ' · synced ' + when : ''}` : when ? `Synced ${when}` : 'Not synced yet');
 }
+// Strap battery: last known level, read after connect and sync (needs strap.readBattery from whoop.js).
+function batteryHtml() {
+  const b = store.get('battery', null);
+  if (!b || b.percent == null) return '';
+  const p = Math.round(b.percent), k = b.charging ? 'batcharge' : p > 75 ? 'bat4' : p > 50 ? 'bat3' : p > 20 ? 'bat2' : 'bat1';
+  const old = Date.now() / 1000 - b.at > 6 * 3600 && !strap.connected;
+  return `<span class="batt${p <= 20 && !b.charging ? ' low' : ''}" title="${old ? 'Last known ' + esc(clock(b.at)) : 'Strap battery'}">${svg(k, 15, 2)}${p}%${old ? '*' : ''}</span><span class="bsep">·</span>`;
+}
+async function readBattery() {
+  try {
+    const r = await strap.readBattery?.();
+    if (r && r.percent != null) { store.set('battery', { ...r, at: Math.round(Date.now() / 1000) }); setStatus(); }
+  } catch (e) { log(`Battery read failed: ${e.message}`); }
+}
+strap.addEventListener('battery', (e) => { if (e.detail?.percent != null) { store.set('battery', { ...e.detail, at: Math.round(Date.now() / 1000) }); setStatus(); } });
 function syncButton() {
   const b = $('btnSync');
   if (st.live?.hr && strap.connected) { b.className = 'chip live'; b.innerHTML = `<span class="beat">${svg('heart', 16, 2.2)}</span><span class="num">${st.live.hr}</span>`; b.setAttribute('aria-label', `Live heart rate ${st.live.hr}, tap to sync again`); }
@@ -123,6 +138,7 @@ $('btnSync').onclick = async () => {
       setStatus('Choose your strap…');
       await strap.connect((m) => { log(m); const k = m.match(/^Step (\d)\/5/); if (k) setStatus(['', 'Choose your strap', 'Connecting…', 'Connecting…', 'Pairing…', 'Connected'][+k[1]]); });
     }
+    await readBattery();
     if (stopLive) { await stopLive(); stopLive = null; }
     const ack = !!settings().ack;
     setStatus('Downloading from strap…');

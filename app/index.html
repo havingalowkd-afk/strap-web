@@ -96,7 +96,7 @@ header{padding-top:max(10px,env(safe-area-inset-top))}
 .avatar{color:var(--ink2)}
 .dl{display:flex;flex-direction:column;align-items:center;min-width:120px}
 .dl span{font-weight:700;font-size:16px}
-.dl small{font-size:12px;color:var(--ink3);white-space:nowrap;max-width:46vw;overflow:hidden;text-overflow:ellipsis}
+.dl small{font-size:12px;color:var(--ink3);white-space:nowrap;max-width:52vw;overflow:hidden;text-overflow:ellipsis}
 .chip.sync{gap:6px;padding:0 14px}
 .chip.busy svg{animation:spin 1s linear infinite}
 .chip.live .beat{display:flex;animation:beat 1s ease-in-out infinite}
@@ -173,6 +173,7 @@ nav button[aria-current=page]{color:#fff}
 #view.fade>*{animation-duration:.24s;animation-timing-function:cubic-bezier(.4,0,.2,1)}
 .switch:checked{background:var(--good)}
 main::-webkit-scrollbar{display:none}
+.batt{display:inline-flex;align-items:center;gap:2px;color:var(--ink2);vertical-align:-3px;font-variant-numeric:tabular-nums}.dl small .bsep{margin:0 5px}.batt.low{color:var(--low)}
 .tag{display:inline-block;margin-left:6px;padding:1px 8px;border-radius:999px;background:#2a1a16;color:var(--coral2);font-size:12px;font-weight:600;vertical-align:2px}
 </style>
 </head>

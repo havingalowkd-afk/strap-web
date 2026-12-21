@@ -7,7 +7,7 @@ import { STILL, dayKey } from './scores.js';
 // Constants. The three marked CHOICE are judgement calls, kept as recommended by Fabian on 2026-12-21.
 export const C = {
   K: Math.LN2 / 8,
-  RHR_AWAKE_OFFSET: 10,          // CHOICE: bpm added to night RHR (lowest 5-min mean in still sleep)
+  RHR_AWAKE_OFFSET: 7,           // CHOICE: bpm added to night RHR (lowest 5-min mean in still sleep); Fenland study, set 2026-12-21
   HUNT: {                        // Nes 2011, BMI model
     m: { b0: 92.05, age: 0.327, bmi: 0.933, rhr: 0.167, pa: 0.257 },
     f: { b0: 70.77, age: 0.244, bmi: 0.749, rhr: 0.107, pa: 0.213 },

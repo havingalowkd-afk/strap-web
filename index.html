@@ -33,6 +33,11 @@
 <div id="unsupported" class="warn" hidden>This browser has no Bluetooth access. On iPhone, open this page in Bluefy; on a computer, use Chrome or Edge.</div>
 
 <section>
+  <h2>Log</h2>
+  <div id="log"></div>
+</section>
+
+<section>
   <h2>Connection</h2>
   <div class="row"><span>Strap</span><span id="name">not connected</span></div>
   <div class="row"><span>Strap clock</span><span id="clock">–</span></div>
@@ -52,15 +57,11 @@
   <div class="row"><span>Saved on this phone</span><span id="stored">–</span></div>
   <div class="row"><span>Covers</span><span id="span">–</span></div>
   <div class="row"><span>Last sync</span><span id="lastSync">–</span></div>
-  <label><input type="checkbox" id="ack"> Download everything and let the strap free its memory (data then exists only here)</label>
+  <label><input type="checkbox" id="ack" disabled> Download everything and let the strap free its memory (locked until the phone saves every raw record; use the laptop for now)</label>
   <button id="btnSync" disabled>Sync now</button>
   <button id="btnCsv" class="secondary">Export CSV</button>
 </section>
 
-<section>
-  <h2>Log</h2>
-  <div id="log"></div>
-</section>
 
 <script type="module">
 import { WhoopStrap } from './whoop.js';
@@ -103,6 +104,7 @@ let stopLive = null, liveCount = 0;
 
 if (!WhoopStrap.isSupported()) { $('unsupported').hidden = false; $('btnConnect').disabled = true; }
 refreshStored();
+navigator.storage?.persist?.().then((ok) => log(`Storage kept by browser: ${ok ? 'yes' : 'not guaranteed, export CSV after each sync'}`));
 
 $('btnConnect').onclick = async () => {
   try {

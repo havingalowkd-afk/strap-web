@@ -211,53 +211,77 @@ export class WhoopStrap extends EventTarget {
     this.seq = 0xa0;
     this.asm = { cmd: new FrameReassembler(), events: new FrameReassembler(), data: new FrameReassembler() };
     this.handlers = new Set();
+    this.charListeners = [];
   }
 
   static isSupported() { return typeof navigator !== 'undefined' && !!navigator.bluetooth; }
 
   // Must be called from a user gesture (button tap). log(msg) reports each step.
+  // Every step after the device picker has a time limit, so a hang names its step.
   async connect(log = () => {}) {
+    const step = (label, promise, ms = 20000) => {
+      log(label);
+      let t;
+      return Promise.race([promise, new Promise((_, rej) => { t = setTimeout(
+        () => rej(new Error(`timed out after ${ms / 1000} s at: ${label}`)), ms); })])
+        .finally(() => clearTimeout(t));
+    };
     log('Step 1/5: choose the strap');
-    this.device = await navigator.bluetooth.requestDevice({
+    const device = await navigator.bluetooth.requestDevice({
       filters: [{ namePrefix: 'WHOOP' }, { services: [SERVICE] }],
       optionalServices: [SERVICE],
     });
-    this.device.addEventListener('gattserverdisconnected', () => this.dispatchEvent(new Event('disconnected')));
-    log(`Step 2/5: connecting to ${this.device.name}`);
+    if (this.device !== device) {
+      this.device = device;
+      device.addEventListener('gattserverdisconnected', () => this.dispatchEvent(new Event('disconnected')));
+    }
+    // Fresh state for every connect, so a second connect adds no duplicate listeners.
+    this.asm = { cmd: new FrameReassembler(), events: new FrameReassembler(), data: new FrameReassembler() };
+    for (const [ch, fn] of this.charListeners || []) ch.removeEventListener('characteristicvaluechanged', fn);
+    this.charListeners = [];
+    try {
+      return await this._setup(device, log, step);
+    } catch (e) {
+      try { device.gatt.disconnect(); } catch {}
+      throw e;
+    }
+  }
+
+  async _setup(device, log, step) {
     let server;
     for (let attempt = 1; ; attempt++) {
-      try { server = await this.device.gatt.connect(); break; } catch (e) {
+      try { server = await step(`Step 2/5: connecting to ${device.name} (try ${attempt})`, device.gatt.connect()); break; }
+      catch (e) {
         if (attempt >= 3) throw new Error(`connect failed: ${e.name}: ${e.message}`);
-        log(`connect attempt ${attempt} failed (${e.message}), retrying`);
+        log(`  failed: ${e.name}: ${e.message}`);
         await sleep(1000);
       }
     }
-    log('Step 3/5: finding the Whoop service');
-    let svc;
-    try { svc = await server.getPrimaryService(SERVICE); } catch (e) {
-      throw new Error(`service not found: ${e.name}: ${e.message}`);
-    }
-    this.cmdTo = await svc.getCharacteristic(CMD_TO_STRAP);
+    const svc = await step('Step 3/5: finding the Whoop service', server.getPrimaryService(SERVICE));
+    this.cmdTo = await step('  getting command characteristic', svc.getCharacteristic(CMD_TO_STRAP));
     log('Step 4/5: subscribing (the phone may ask to pair: accept)');
+    let first = true;
     for (const [key, uuid] of [['cmd', CMD_FROM_STRAP], ['events', EVENTS_FROM_STRAP], ['data', DATA_FROM_STRAP]]) {
-      const ch = await svc.getCharacteristic(uuid);
-      ch.addEventListener('characteristicvaluechanged', (e) => {
-        const chunk = new Uint8Array(e.target.value.buffer.slice(e.target.value.byteOffset,
-          e.target.value.byteOffset + e.target.value.byteLength));
+      const ch = await step(`  getting ${key} characteristic`, svc.getCharacteristic(uuid));
+      const fn = (e) => {
+        const v = e.target.value;
+        const chunk = new Uint8Array(v.buffer.slice(v.byteOffset, v.byteOffset + v.byteLength));
         for (const f of this.asm[key].feed(chunk)) if (f.ok) for (const h of this.handlers) h(key, f.inner);
-      });
-      try { await ch.startNotifications(); } catch (e) {
+      };
+      ch.addEventListener('characteristicvaluechanged', fn);
+      this.charListeners.push([ch, fn]);
+      const ms = first ? 30000 : 20000; first = false;
+      try { await step(`  subscribing to ${key}`, ch.startNotifications(), ms); } catch (e) {
         // iOS pairs on the first encrypted subscribe; retry once after the pairing prompt.
-        log(`subscribe to ${key} failed once (${e.name}: ${e.message}), retrying after pairing`);
+        log(`  failed once (${e.name}: ${e.message}), retrying`);
         await sleep(2000);
-        try { await ch.startNotifications(); } catch (e2) {
-          throw new Error(`subscribe to ${key} failed: ${e2.name}: ${e2.message}`);
-        }
+        if (!device.gatt.connected) await step('  reconnecting', device.gatt.connect());
+        await step(`  subscribing to ${key} (retry)`, ch.startNotifications(), ms);
       }
     }
     await sleep(600);
     log('Step 5/5: connected');
-    return this.device.name;
+    return device.name;
   }
 
   get connected() { return !!this.device?.gatt?.connected; }

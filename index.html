@@ -41,6 +41,7 @@
   <h2>Connection</h2>
   <div class="row"><span>Strap</span><span id="name">not connected</span></div>
   <div class="row"><span>Strap clock</span><span id="clock">–</span></div>
+  <div class="row"><span>Battery</span><span id="battery">–</span></div>
   <button id="btnConnect">Connect strap</button>
 </section>
 
@@ -130,6 +131,8 @@ $('btnConnect').onclick = async () => {
     $('name').textContent = name;
     const c = await strap.readClock();
     $('clock').textContent = c ? fmt(c) : 'unreadable';
+    const b = await strap.readBattery();
+    log(b ? `Battery ${b.percent}%` : 'Battery: no reply');
     $('btnLive').disabled = $('btnSync').disabled = false;
     log(`Connected to ${name}`);
   } catch (e) {
@@ -142,6 +145,10 @@ strap.addEventListener('disconnected', () => {
   $('btnLive').disabled = $('btnSync').disabled = true; $('btnConnect').disabled = false;
   stopLive = null; $('btnLive').textContent = 'Start live';
   log('Strap disconnected');
+});
+strap.addEventListener('battery', (e) => {
+  const b = e.detail;
+  $('battery').textContent = `${b.percent ?? '?'}%${b.charging ? ', charging' : ''}`;
 });
 strap.addEventListener('strapevent', (e) => log(`Strap event: ${e.detail}`));
 

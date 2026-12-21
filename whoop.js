@@ -198,6 +198,30 @@ export function parseClock(inner) {
   return v > 0 ? v : null;
 }
 
+// GET_BATTERY_LEVEL (0x1a) reply on Whoop 4.0: u16 LE deci-percent at inner[5].
+// Layout from OpenStrap/protocol (byte-verified there on gen4); out-of-range -> null.
+export function parseBatteryResponse(inner) {
+  if (inner.length < 7 || inner[0] !== PacketType.COMMAND_RESPONSE || inner[2] !== Cmd.GET_BATTERY_LEVEL) return null;
+  const pct = Math.round(dv(inner).getUint16(5, true)) / 10;
+  return pct >= 0 && pct <= 100 ? pct : null;
+}
+
+// Battery-related events: { percent?, millivolts?, charging? } or null.
+// BATTERY_LEVEL (3) body starts at inner[12] (length u16 at inner[10]):
+// [0] revision, [1:5] u32 deci-percent, [5:9] u32 mV, [9] charger attached.
+export function parseBatteryEvent(inner) {
+  if (inner.length < 4 || inner[0] !== PacketType.EVENT) return null;
+  const v = dv(inner), id = v.getUint16(2, true);
+  if (id === 7 || id === 8) return { charging: id === 7 };
+  if (id !== 3 || inner.length < 12) return null;
+  const end = Math.min(inner.length, 12 + v.getUint16(10, true));
+  if (end - 12 < 12) return null;
+  const pct = Math.round(v.getUint32(13, true)) / 10;
+  if (!(pct >= 0 && pct <= 100)) return null;
+  const mv = v.getUint32(17, true);
+  return { percent: pct, millivolts: mv >= 2500 && mv <= 4500 ? mv : null, charging: inner[21] !== 0 };
+}
+
 export function parseEvent(inner) {
   if (inner.length < 4 || inner[0] !== PacketType.EVENT) return null;
   const id = dv(inner).getUint16(2, true);
@@ -214,6 +238,30 @@ export class WhoopStrap extends EventTarget {
     this.asm = { cmd: new FrameReassembler(), events: new FrameReassembler(), data: new FrameReassembler() };
     this.handlers = new Set();
     this.charListeners = [];
+    this.battery = null; // last known { percent, charging, millivolts, at }
+    this.onFrame((src, inner) => {
+      const b = parseBatteryEvent(inner);
+      if (b) this._updateBattery(b);
+    });
+  }
+
+  _updateBattery(b) {
+    this.battery = { ...(this.battery || {}), ...b, at: Date.now() };
+    this.dispatchEvent(new CustomEvent('battery', { detail: this.battery }));
+  }
+
+  // Read-only battery query. Returns { percent, charging, millivolts, at } or null.
+  // charging is only known after the strap has sent a battery or charging event.
+  async readBattery() {
+    let pct = null;
+    const off = this.onFrame((src, inner) => { const p = parseBatteryResponse(inner); if (p !== null) pct = p; });
+    try {
+      await this.send(Cmd.GET_BATTERY_LEVEL, []);
+      for (let i = 0; i < 20 && pct === null; i++) await sleep(100);
+    } finally { off(); }
+    if (pct === null) return null;
+    this._updateBattery({ percent: pct });
+    return this.battery;
   }
 
   static isSupported() { return typeof navigator !== 'undefined' && !!navigator.bluetooth; }

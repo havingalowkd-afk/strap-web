@@ -172,15 +172,27 @@ function dayInfo() {
   }), ...detected].sort((a, b) => a.start - b.start);
   return { day, night, earlier, rec, rhr, mins, str, acts };
 }
-const recColor = (v) => v == null ? '#3a414a' : v >= 67 ? 'var(--blue)' : v >= 34 ? 'var(--amber)' : 'var(--red)';
+const recColor = (v) => v == null ? '#2a2a2e' : v >= 67 ? 'var(--good)' : v >= 34 ? 'var(--mid)' : 'var(--low)';
+// Tiny trend line for a metric tile: last 7 nights, current one highlighted.
+function spark(vals, color) {
+  const v = vals.filter((x) => x != null);
+  if (v.length < 2) return '<svg class="spark" viewBox="0 0 100 28" aria-hidden="true"></svg>';
+  const lo = Math.min(...v), hi = Math.max(...v), r = hi - lo || 1;
+  const pts = vals.map((x, i) => x == null ? null : [i / (vals.length - 1) * 96 + 2, 24 - (x - lo) / r * 20]).filter(Boolean);
+  const last = pts[pts.length - 1];
+  return `<svg class="spark" viewBox="0 0 100 28" preserveAspectRatio="none" aria-hidden="true"><polyline points="${pts.map((p) => p.map((n) => n.toFixed(1)).join(',')).join(' ')}" fill="none" stroke="${color}" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke" opacity=".85"/><circle cx="${last[0].toFixed(1)}" cy="${last[1].toFixed(1)}" r="2.4" fill="${color}"/></svg>`;
+}
+function tile(label, value, unit, sub, sparkSvg, subColor) {
+  return `<div class="tile"><div class="tl">${label}</div><div class="tv"><b>${esc(value)}</b><span>${esc(unit)}</span></div>${sparkSvg || ''}<div class="ts" ${subColor ? `style="color:${subColor}"` : ''}>${esc(sub)}</div></div>`;
+}
 
 // ── Views ──────────────────────────────────────────────────────────────────
 function ring(key, label, value, frac, color) {
   const C = 2 * Math.PI * 44, on = st.ring === key;
   return `<button class="ring" data-ring="${key}" aria-pressed="${on}"><span class="r">
-    <svg viewBox="0 0 104 104" aria-hidden="true"><circle cx="52" cy="52" r="44" fill="none" stroke="#1d232b" stroke-width="9"/>
-    <circle class="p${st.animate ? ' anim' : ''}" style="--c:${C.toFixed(1)}" cx="52" cy="52" r="44" fill="none" stroke="${color}" stroke-width="9" stroke-linecap="round" stroke-dasharray="${(C * Math.max(0, Math.min(1, frac))).toFixed(1)} ${C.toFixed(1)}"/></svg>
-    <span class="v num">${esc(value)}</span></span><span class="l">${label}</span></button>`;
+    <svg viewBox="0 0 104 104" aria-hidden="true"><circle cx="52" cy="52" r="44" fill="none" stroke="#1a1a1e" stroke-width="10"/>
+    <circle class="p${st.animate ? ' anim' : ''}" style="--c:${C.toFixed(1)}" cx="52" cy="52" r="44" fill="none" stroke="${color}" stroke-width="10" stroke-linecap="round" stroke-dasharray="${(C * Math.max(0, Math.min(1, frac))).toFixed(1)} ${C.toFixed(1)}"/></svg>
+    <span class="v num"${String(value).length > 3 ? ' style="font-size:22px"' : ''}>${esc(value)}</span></span><span class="l">${label}</span></button>`;
 }
 function actRow(a, i) {
   const name = a.type ? sportName(a.type) : 'Workout';
@@ -209,10 +221,21 @@ function home(I) {
   <div class="sec">Activities<small>${I.acts.length}</small></div>
   ${I.acts.length ? I.acts.map(actRow).join('') : '<div class="empty">Nothing yet. Start one below or it shows up after a sync.</div>'}
   ${running || st.off ? '' : `<div class="sec">Start an activity</div><div class="sports">${SPORTS.map(([k, l]) => `<button data-start="${k}" aria-label="Start ${l}">${icon(k)}<span>${short(l)}</span></button>`).join('')}</div>`}
-  <div class="sec">Key metrics</div>
-  <div class="list">${[['HRV', n?.hrv ? n.hrv + ' ms' : '–', I.rec.hrvAvg ? 'avg ' + I.rec.hrvAvg : ''], ['Resting heart rate', n?.rhr ? n.rhr + ' bpm' : '–', I.rec.rhrAvg ? 'avg ' + I.rec.rhrAvg : ''],
-    ['Hours of sleep', n ? hm(n.asleep) : '–', n ? 'need ' + hm(n.need) : ''], ...(st.off === 0 && st.live?.hr && strap.connected ? [['Heart rate now', st.live.hr + ' bpm', 'live']] : []), ['Max heart rate today', I.mins.length ? Math.round(Math.max(...I.mins.map((m) => m.hr))) + ' bpm' : '–', '']]
-    .map(([a, b, c]) => `<div class="row"><span>${a}</span><span><b class="num">${esc(b)}</b> <span class="meta">${esc(c)}</span></span></div>`).join('')}</div>
+  <div class="sec">Key metrics<small>last 7 nights</small></div>
+  <div class="tiles">${(() => {
+    const upto = st.nights.filter((x) => x.day <= I.day).slice(-7);
+    const dir = (a, b, better) => a == null || b == null ? '' : a === b ? 'at average' : `${Math.abs(a - b)} ${a > b ? 'above' : 'below'} average`;
+    const good = (a, b, higherIsBetter) => a == null || b == null || a === b ? null : (a > b) === higherIsBetter ? 'var(--good)' : 'var(--low)';
+    const maxToday = I.mins.length ? Math.round(Math.max(...I.mins.map((m) => m.hr))) : null;
+    return [
+      tile('HRV', n?.hrv ?? '–', 'ms', dir(n?.hrv, I.rec.hrvAvg) || 'needs 4 nights for average', spark(upto.map((x) => x.hrv), 'var(--ink2)'), good(n?.hrv, I.rec.hrvAvg, true)),
+      tile('Resting HR', n?.rhr ?? '–', 'bpm', dir(n?.rhr, I.rec.rhrAvg) || 'needs 4 nights for average', spark(upto.map((x) => x.rhr), 'var(--ink2)'), good(n?.rhr, I.rec.rhrAvg, false)),
+      tile('Sleep', n ? hm(n.asleep) : '–', 'h', n ? `${Math.round(n.perf * 100)}% of ${hm(n.need)} need` : 'no night yet', spark(upto.map((x) => x.asleep), 'var(--violet)')),
+      st.off === 0 && st.live?.hr && strap.connected
+        ? tile('Heart rate', st.live.hr, 'bpm', `live · max today ${maxToday ?? '–'}`, '', 'var(--coral2)')
+        : tile('Max HR today', maxToday ?? '–', 'bpm', `${Math.round(maxToday ? maxToday / maxHr() * 100 : 0)}% of max ${maxHr()}`, ''),
+    ].join('');
+  })()}</div>
   <div class="meta">Our own models: recovery ${S.MODEL.recovery}, strain ${S.MODEL.strain}, sleep ${S.MODEL.sleep}. Estimates, not medical advice.</div>`;
 }
 function sleepView(I) {

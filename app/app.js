@@ -3,6 +3,7 @@ import { WhoopStrap } from '../whoop.js';
 import * as S from './scores.js';
 import * as A from './age.js';
 import { svg } from './icons.js';
+import { openDeep, METRICS, ORDER, value as ddValue } from './deep.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -221,9 +222,12 @@ function spark(vals, color) {
   const last = pts[pts.length - 1];
   return `<svg class="spark" viewBox="0 0 100 28" preserveAspectRatio="none" aria-hidden="true"><polyline points="${pts.map((p) => p.map((n) => n.toFixed(1)).join(',')).join(' ')}" fill="none" stroke="${color}" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke" opacity=".85"/><circle cx="${last[0].toFixed(1)}" cy="${last[1].toFixed(1)}" r="2.4" fill="${color}"/></svg>`;
 }
-function tile(label, value, unit, sub, sparkSvg, subColor) {
-  return `<div class="tile"><div class="tl">${label}</div><div class="tv"><b>${esc(value)}</b><span>${esc(unit)}</span></div>${sparkSvg || ''}<div class="ts" ${subColor ? `style="color:${subColor}"` : ''}>${esc(sub)}</div></div>`;
+function tile(label, value, unit, sub, sparkSvg, subColor, dd) {
+  const tag = dd ? 'button' : 'div';
+  return `<${tag} class="tile"${dd ? ` data-dd="${dd}" aria-label="${esc(label)} history"` : ''}><div class="tl">${label}${dd ? `<span class="chev">${svg('right', 14, 2)}</span>` : ''}</div><div class="tv"><b>${esc(value)}</b><span>${esc(unit)}</span></div>${sparkSvg || ''}<div class="ts" ${subColor ? `style="color:${subColor}"` : ''}>${esc(sub)}</div></${tag}>`;
 }
+// Deep dive context: the sheet reads state and settings through this.
+const ddCtx = { st, maxHr: () => maxHr(), profile: () => profile(), day: () => st.I?.day || S.dayKey(Date.now() / 1000) };
 
 // ── Views ──────────────────────────────────────────────────────────────────
 function ring(key, label, value, frac, color) {
@@ -255,7 +259,7 @@ function home(I) {
   return `${welcome}${ro}<div class="rings">${ring('rec', 'RECOVERY', r != null ? r + '%' : '–', (r || 0) / 100, recColor(r))}
     ${ring('strain', 'STRAIN', I.str.strain.toFixed(1), I.str.strain / 21, 'var(--coral)')}
     ${ring('sleep', 'SLEEP', n ? Math.round(n.perf * 100) + '%' : '–', n?.perf || 0, 'var(--violet)')}</div>
-  <div class="card"><h3 style="color:${detail[1]}">${esc(detail[0])}</h3><div>${esc(detail[2])}</div></div>
+  <div class="card"><h3 style="color:${detail[1]}">${esc(detail[0])}</h3><div>${esc(detail[2])}</div><button class="more" data-dd="${{ rec: 'rec', strain: 'strain', sleep: 'perf' }[st.ring]}">See history${svg('right', 14, 2)}</button></div>
   ${running ? `<div class="timer"><span class="ico">${icon(running.type, 26)}</span><span style="flex:1"><b class="num" id="timer">0:00</b><div class="meta">${esc(sportName(running.type))} running since ${clock(running.start)}</div></span><button class="btn" id="stopAct" style="width:auto;display:flex;gap:6px;align-items:center">${svg('stop', 18, 2)}Stop</button></div>` : ''}
   <div class="sec">Activities<small>${I.acts.length}</small></div>
   ${I.acts.length ? I.acts.map(actRow).join('') : '<div class="empty">Nothing yet. Start one below or it shows up after a sync.</div>'}
@@ -267,16 +271,16 @@ function home(I) {
     const good = (a, b, higherIsBetter) => a == null || b == null || a === b ? null : (a > b) === higherIsBetter ? 'var(--good)' : 'var(--low)';
     const maxToday = I.mins.length ? Math.round(Math.max(...I.mins.map((m) => m.hr))) : null;
     return [
-      tile('HRV', n?.hrv ?? '–', 'ms', dir(n?.hrv, I.rec.hrvAvg) || 'needs 4 nights for average', spark(upto.map((x) => x.hrv), 'var(--ink2)'), good(n?.hrv, I.rec.hrvAvg, true)),
-      tile('Resting HR', n?.rhr ?? '–', 'bpm', dir(n?.rhr, I.rec.rhrAvg) || 'needs 4 nights for average', spark(upto.map((x) => x.rhr), 'var(--ink2)'), good(n?.rhr, I.rec.rhrAvg, false)),
-      tile('Sleep', n ? hm(n.asleep) : '–', 'h', n ? `need ${hm(n.need)}` : 'no night yet', spark(upto.map((x) => x.asleep), 'var(--violet)')),
-      tile('Respiratory rate', n?.resp ?? '–', '/min', n?.resp ? (I.rec.respAvg ? `${Math.abs(n.resp - I.rec.respAvg).toFixed(1)} ${n.resp >= I.rec.respAvg ? 'above' : 'below'} average` : 'needs 4 nights for average') : 'needs still sleep with clean beats', spark(upto.map((x) => x.resp), 'var(--ink2)'), n?.resp && I.rec.respAvg && n.resp - I.rec.respAvg >= 1 ? 'var(--low)' : null),
-      tile('Calories', I.cal ? I.cal.total.toLocaleString() : '–', 'kcal', I.cal ? `${I.cal.active} active` : 'add weight, height, sex in Settings', ''),
-      tile('Stress', I.stress?.avg != null ? I.stress.avg.toFixed(1) : '–', 'of 3', I.stress ? (I.stress.avg != null ? `${I.stress.high} min high · still, awake time only` : 'no still, awake time yet on this day') : 'needs 2 h of still, awake time first', ''),
-      tile('VO2 max', I.vo2 ?? '–', 'ml/kg/min', I.vo2 ? `range ${Math.round(I.vo2 - 5)} to ${Math.round(I.vo2 + 5)} · ${settings().maxhr ? 'entered' : 'estimated'} max HR` : 'needs 3 nights', ''),
+      tile('HRV', n?.hrv ?? '–', 'ms', dir(n?.hrv, I.rec.hrvAvg) || 'needs 4 nights for average', spark(upto.map((x) => x.hrv), 'var(--ink2)'), good(n?.hrv, I.rec.hrvAvg, true), 'hrv'),
+      tile('Resting HR', n?.rhr ?? '–', 'bpm', dir(n?.rhr, I.rec.rhrAvg) || 'needs 4 nights for average', spark(upto.map((x) => x.rhr), 'var(--ink2)'), good(n?.rhr, I.rec.rhrAvg, false), 'rhr'),
+      tile('Sleep', n ? hm(n.asleep) : '–', 'h', n ? `need ${hm(n.need)}` : 'no night yet', spark(upto.map((x) => x.asleep), 'var(--violet)'), null, 'sleep'),
+      tile('Respiratory rate', n?.resp ?? '–', '/min', n?.resp ? (I.rec.respAvg ? `${Math.abs(n.resp - I.rec.respAvg).toFixed(1)} ${n.resp >= I.rec.respAvg ? 'above' : 'below'} average` : 'needs 4 nights for average') : 'needs still sleep with clean beats', spark(upto.map((x) => x.resp), 'var(--ink2)'), n?.resp && I.rec.respAvg && n.resp - I.rec.respAvg >= 1 ? 'var(--low)' : null, 'resp'),
+      tile('Calories', I.cal ? I.cal.total.toLocaleString() : '–', 'kcal', I.cal ? `${I.cal.active} active` : 'add weight, height, sex in Settings', '', null, 'cal'),
+      tile('Stress', I.stress?.avg != null ? I.stress.avg.toFixed(1) : '–', 'of 3', I.stress ? (I.stress.avg != null ? `${I.stress.high} min high · still, awake time only` : 'no still, awake time yet on this day') : 'needs 2 h of still, awake time first', '', null, 'stress'),
+      tile('VO2 max', I.vo2 ?? '–', 'ml/kg/min', I.vo2 ? `range ${Math.round(I.vo2 - 5)} to ${Math.round(I.vo2 + 5)} · ${settings().maxhr ? 'entered' : 'estimated'} max HR` : 'needs 3 nights', '', null, 'vo2'),
       st.off === 0 && st.live?.hr && strap.connected
-        ? tile('Heart rate', st.live.hr, 'bpm', `live · max today ${maxToday ?? '–'}`, '', 'var(--coral2)')
-        : tile('Max HR today', maxToday ?? '–', 'bpm', `${Math.round(maxToday ? maxToday / maxHr() * 100 : 0)}% of max ${maxHr()}`, ''),
+        ? tile('Heart rate', st.live.hr, 'bpm', `live · max today ${maxToday ?? '–'}`, '', 'var(--coral2)', 'maxhr')
+        : tile('Max HR today', maxToday ?? '–', 'bpm', `${Math.round(maxToday ? maxToday / maxHr() * 100 : 0)}% of max ${maxHr()}`, '', null, 'maxhr'),
     ].join('');
   })()}</div>
   ${ageCard()}
@@ -302,7 +306,7 @@ function sleepView(I) {
   const span = n.end - n.start, col = { awake: '#9aa3ae', rem: '#b3a9ff', light: '#8f80ff', deep: '#4b3cc4' };
   const lanes = ['awake', 'rem', 'light', 'deep'].map((k) => `<div class="lane"><span>${k === 'rem' ? 'REM' : k[0].toUpperCase() + k.slice(1)}</span><div>${n.stages.filter((s) => s[0] === k).map((s) => `<i style="left:${((s[1] - n.start) / span * 100).toFixed(2)}%;width:${((s[2] - s[1]) / span * 100).toFixed(2)}%;background:${col[k]}"></i>`).join('')}</div></div>`).join('');
   return `<div class="card" style="background:#1b1830"><h3 style="color:var(--violet)">${clock(n.start)} to ${clock(n.end)}</h3>
-    <div><span class="num" style="font-size:52px;line-height:1">${hm(n.asleep)}</span> <span class="meta">asleep · performance ${Math.round(n.perf * 100)}%</span></div></div>
+    <div><span class="num" style="font-size:52px;line-height:1">${hm(n.asleep)}</span> <span class="meta">asleep · performance ${Math.round(n.perf * 100)}%</span></div><button class="more" data-dd="sleep">See history${svg('right', 14, 2)}</button></div>
   <div class="list">${[
     ['Sleep need', hm(n.need), n.needBase != null ? `7:30 base${n.needBase > 450 ? ` + ${hm(n.needBase - 450)} for strain` : ''}${n.need > n.needBase ? ` + ${hm(n.need - n.needBase)} for debt` : ''}` : ''],
     ['Sufficiency', Math.round((n.sufficiency ?? n.perf) * 100) + '%', 'asleep vs need'],
@@ -319,22 +323,23 @@ function sleepView(I) {
 function strainView(I) {
   const z = I.str.zones, zmax = Math.max(1, ...z), mh = maxHr();
   return `<div class="card" style="background:#24140f"><h3 style="color:var(--coral2)">Day strain</h3>
-    <div><span class="num" style="font-size:52px;line-height:1">${I.str.strain.toFixed(1)}</span> <span class="meta">of 21 · max HR ${mh}${I.cal ? ` · ${I.cal.total.toLocaleString()} kcal` : ''}</span></div></div>
+    <div><span class="num" style="font-size:52px;line-height:1">${I.str.strain.toFixed(1)}</span> <span class="meta">of 21 · max HR ${mh}${I.cal ? ` · ${I.cal.total.toLocaleString()} kcal` : ''}</span></div><button class="more" data-dd="strain">See history${svg('right', 14, 2)}</button></div>
   <div class="card"><h3>Heart-rate zones</h3><div class="meta" style="margin:-4px 0 8px">Steps of 10% of your heart-rate reserve, from 50%</div>${z.map((m, i) => `<div class="zone"><span>Z${i + 1} · ${Math.round(I.rhr + (mh - I.rhr) * (0.5 + i / 10))}+ bpm</span><div><i style="width:${Math.round(m / zmax * 100)}%"></i></div><b>${m} min</b></div>`).join('')}</div>
   <div class="sec">Activities<small>${I.acts.length}</small></div>
   ${I.acts.length ? I.acts.map(actRow).join('') : '<div class="empty">No activities on this day.</div>'}`;
 }
-function trendsView() {
-  const last = st.nights.slice(-14);
-  if (!last.length) return '<div class="card empty">Trends appear after the first nights are synced.</div>';
-  const pick = { rec: ['Recovery', (n, i) => S.recovery(n, st.nights.slice(0, st.nights.indexOf(n))).score], hrv: ['HRV', (n) => n.hrv], rhr: ['RHR', (n) => n.rhr], resp: ['Resp.', (n) => n.resp], sleep: ['Sleep', (n) => +(n.asleep / 60).toFixed(1)] };
-  const vals = last.map(pick[st.metric][1]), ok = vals.filter((v) => v != null);
-  const lo = Math.min(...ok), hi = Math.max(...ok);
-  const color = (v) => st.metric === 'rec' ? recColor(v) : { hrv: 'var(--blue)', rhr: 'var(--coral)', resp: 'var(--blue)', sleep: 'var(--violet)' }[st.metric];
-  return `<div class="pills">${Object.entries(pick).map(([k, [l]]) => `<button class="pill" data-metric="${k}" aria-pressed="${st.metric === k}">${l}</button>`).join('')}</div>
-  <div class="card"><h3>Last ${last.length} nights${ok.length ? ' · average ' + (ok.reduce((a, b) => a + b, 0) / ok.length).toFixed(st.metric === 'sleep' ? 1 : 0) : ''}</h3>
-    <div class="bars">${vals.map((v) => `<div>${v ?? '–'}<i style="height:${v == null ? 2 : Math.round(20 + (hi > lo ? (v - lo) / (hi - lo) : 0.5) * 70)}%;background:${v == null ? '#3a414a' : color(v)}"></i></div>`).join('')}</div>
-    <div class="days">${last.map((n) => `<span>${+n.day.slice(8)}</span>`).join('')}</div></div>`;
+// Trends: every metric with its last 14 days; tap one for the full history.
+function trendsView(I) {
+  if (!st.nights.length && !st.minutes.length) return '<div class="card empty">Trends appear after the first sync.</div>';
+  const days = Array.from({ length: 14 }, (_, i) => { const d = new Date(I.day.replace(/-/g, '/')); d.setDate(d.getDate() - 13 + i); return S.dayKey(d.getTime() / 1000); });
+  const groups = [['Scores', ['rec', 'strain', 'perf']], ['Heart', ['hrv', 'rhr', 'resp', 'maxhr', 'vo2']], ['Sleep', ['sleep', 'eff', 'cons', 'deep', 'rem', 'debt']], ['Day', ['cal', 'stress']]];
+  const row = (k) => {
+    const M = METRICS[k], v = days.map((d) => ddValue(ddCtx, k, d)), ok = v.filter((x) => x != null), last = [...v].reverse().find((x) => x != null);
+    const f = (x) => x == null ? '–' : M.fmt ? M.fmt(x) : (+x).toFixed(M.dec);
+    return `<button class="mrow" data-dd="${k}"><span class="ml"><b>${esc(M.label)}</b><span class="meta">${ok.length ? `${ok.length} of 14 days` : esc(M.need)}</span></span>${spark(v, k === 'rec' ? 'var(--good)' : M.color)}<span class="mv num">${esc(f(last))}<small>${esc(M.unit === 'h' ? '' : M.unit === 'ml/kg/min' ? '' : M.unit)}</small></span>${svg('right', 16, 2)}</button>`;
+  };
+  return `<div class="meta" style="margin:0 2px 4px">Last 14 days up to ${I.day === S.dayKey(Date.now() / 1000) ? 'today' : esc(I.day)}. Tap a metric for 30, 90 days or all.</div>` +
+    groups.map(([g, ks]) => `<div class="sec">${g}</div><div class="mlist">${ks.map(row).join('')}</div>`).join('');
 }
 function journalView(I) {
   const all = store.get('journal', {}), ans = all[I.day] || {};
@@ -375,7 +380,8 @@ for (const d of document.querySelectorAll('dialog')) d.addEventListener('click',
 for (const e of document.querySelectorAll('[data-i]')) e.outerHTML = svg(e.dataset.i, 22, 2);
 $('view').onclick = (e) => {
   const t = e.target.closest('button'); if (!t) return;
-  if (t.dataset.ring) { st.ring = t.dataset.ring; render(); }
+  if (t.dataset.dd) { openDeep(t.dataset.dd, ddCtx); }
+  else if (t.dataset.ring) { st.ring = t.dataset.ring; render(); }
   else if (t.dataset.metric) { st.metric = t.dataset.metric; render(); }
   else if (t.dataset.start) { store.set('running', { type: t.dataset.start, start: Math.round(Date.now() / 1000) }); render(); }
   else if (t.id === 'stopAct') {

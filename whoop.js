@@ -215,16 +215,30 @@ export class WhoopStrap extends EventTarget {
 
   static isSupported() { return typeof navigator !== 'undefined' && !!navigator.bluetooth; }
 
-  // Must be called from a user gesture (button tap).
-  async connect() {
+  // Must be called from a user gesture (button tap). log(msg) reports each step.
+  async connect(log = () => {}) {
+    log('Step 1/5: choose the strap');
     this.device = await navigator.bluetooth.requestDevice({
       filters: [{ namePrefix: 'WHOOP' }, { services: [SERVICE] }],
       optionalServices: [SERVICE],
     });
     this.device.addEventListener('gattserverdisconnected', () => this.dispatchEvent(new Event('disconnected')));
-    const server = await this.device.gatt.connect();
-    const svc = await server.getPrimaryService(SERVICE);
+    log(`Step 2/5: connecting to ${this.device.name}`);
+    let server;
+    for (let attempt = 1; ; attempt++) {
+      try { server = await this.device.gatt.connect(); break; } catch (e) {
+        if (attempt >= 3) throw new Error(`connect failed: ${e.name}: ${e.message}`);
+        log(`connect attempt ${attempt} failed (${e.message}), retrying`);
+        await sleep(1000);
+      }
+    }
+    log('Step 3/5: finding the Whoop service');
+    let svc;
+    try { svc = await server.getPrimaryService(SERVICE); } catch (e) {
+      throw new Error(`service not found: ${e.name}: ${e.message}`);
+    }
     this.cmdTo = await svc.getCharacteristic(CMD_TO_STRAP);
+    log('Step 4/5: subscribing (the phone may ask to pair: accept)');
     for (const [key, uuid] of [['cmd', CMD_FROM_STRAP], ['events', EVENTS_FROM_STRAP], ['data', DATA_FROM_STRAP]]) {
       const ch = await svc.getCharacteristic(uuid);
       ch.addEventListener('characteristicvaluechanged', (e) => {
@@ -232,9 +246,17 @@ export class WhoopStrap extends EventTarget {
           e.target.value.byteOffset + e.target.value.byteLength));
         for (const f of this.asm[key].feed(chunk)) if (f.ok) for (const h of this.handlers) h(key, f.inner);
       });
-      await ch.startNotifications();
+      try { await ch.startNotifications(); } catch (e) {
+        // iOS pairs on the first encrypted subscribe; retry once after the pairing prompt.
+        log(`subscribe to ${key} failed once (${e.name}: ${e.message}), retrying after pairing`);
+        await sleep(2000);
+        try { await ch.startNotifications(); } catch (e2) {
+          throw new Error(`subscribe to ${key} failed: ${e2.name}: ${e2.message}`);
+        }
+      }
     }
     await sleep(600);
+    log('Step 5/5: connected');
     return this.device.name;
   }
 

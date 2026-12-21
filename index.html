@@ -107,14 +107,14 @@ refreshStored();
 $('btnConnect').onclick = async () => {
   try {
     $('btnConnect').disabled = true;
-    const name = await strap.connect();
+    const name = await strap.connect(log);
     $('name').textContent = name;
     const c = await strap.readClock();
     $('clock').textContent = c ? fmt(c) : 'unreadable';
     $('btnLive').disabled = $('btnSync').disabled = false;
     log(`Connected to ${name}`);
   } catch (e) {
-    log(`Connect failed: ${e.message}`);
+    log(`Connect failed: ${e.name ? e.name + ': ' : ''}${e.message}`);
     $('btnConnect').disabled = false;
   }
 };

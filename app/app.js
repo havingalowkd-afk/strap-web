@@ -38,7 +38,9 @@ const dbp = new Promise((res, rej) => {
   r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
 });
 // Resolves only after the transaction completes, rejects on any error (required before the strap may delete).
+const syncSpan = { first: null, last: null };
 async function saveBatch(recs, frames) {
+  for (const r of recs) { if (syncSpan.first == null || r.time < syncSpan.first) syncSpan.first = r.time; if (syncSpan.last == null || r.time > syncSpan.last) syncSpan.last = r.time; }
   const db = await dbp;
   await new Promise((res, rej) => {
     const tx = db.transaction(['records', 'raw'], 'readwrite');
@@ -151,14 +153,19 @@ $('btnSync').onclick = async () => {
     }
     if (stopLive) { await stopLive(); stopLive = null; }
     const ack = !!settings().ack;
+    syncSpan.first = syncSpan.last = null;
     setStatus('Downloading from strap…');
     const res = await strap.syncHistory({ ack, onBatch: saveBatch, log,
       onProgress: (p) => { setStatus(`Downloading · ${(p.records / 3600).toFixed(1)} h`); log(`Batch ${p.batches}: ${p.records} records`); } });
-    log(`Sync done: ${res.records} records, ${res.stopReason}${res.clockOk ? '' : ', strap clock NOT set'}`);
     store.set('clockBad', !res.clockOk);
+    await loadAll();
+    // One summary line on top of the log: what came in, the clock, and hours per day now stored.
+    const when = (t) => new Date(t * 1000).toLocaleString([], { weekday: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+    const perDay = []; for (let i = 2; i >= 0; i--) { const d = new Date(); d.setDate(d.getDate() - i); const k = S.dayKey(d.getTime() / 1000); perDay.push(`${d.toLocaleDateString([], { weekday: 'short' })} ${(S.dayMinutes(st.minutes, k).length / 60).toFixed(1)} h`); }
+    const lastN = st.nights[st.nights.length - 1];
+    log(`Sync done: ${res.records} records${syncSpan.first ? ` from ${when(syncSpan.first)} to ${when(syncSpan.last)}` : ''} · clock ${res.clockOffsetS == null ? 'UNREADABLE' : `offset ${res.clockOffsetS} s`}${res.clockOk ? ' OK' : ', NOT set'} · ${res.stopReason} · stored: ${perDay.join(', ')} · last night found: ${lastN ? `${when(lastN.start)} to ${when(lastN.end)}` : 'none'}`);
     store.set('readOnly', /read-only/.test(res.stopReason));
     store.set('lastSync', Math.round(Date.now() / 1000));
-    await loadAll();
     stopLive = await strap.startLive(onLive);
   } catch (e) {
     log(`Failed: ${e.message}`);

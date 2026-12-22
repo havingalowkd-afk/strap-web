@@ -355,12 +355,22 @@ export class WhoopStrap extends EventTarget {
     await this.writeRaw(pkt);
   }
 
-  async readClock() {
-    let clock = null;
-    const off = this.onFrame((src, inner) => { const c = parseClock(inner); if (c) clock = c; });
-    await this.send(Cmd.GET_CLOCK, []);
-    for (let i = 0; i < 20 && !clock; i++) await sleep(100);
-    off();
+  // Up to 3 tries of 3 s each: after a night the strap can be slow to answer while it
+  // flushes stored data. log() gets the raw reply if one arrives but can't be read.
+  async readClock(log = () => {}) {
+    let clock = null, raw = null;
+    const off = this.onFrame((src, inner) => {
+      if (inner[0] === PacketType.COMMAND_RESPONSE && inner[2] === Cmd.GET_CLOCK) raw = inner.slice();
+      const c = parseClock(inner); if (c) clock = c;
+    });
+    try {
+      for (let attempt = 1; attempt <= 3 && !clock; attempt++) {
+        if (attempt > 1) log(`clock: no answer, retry ${attempt}/3`);
+        await this.send(Cmd.GET_CLOCK, []);
+        for (let i = 0; i < 30 && !clock; i++) await sleep(100);
+      }
+    } finally { off(); }
+    if (!clock) log(raw ? `clock reply unreadable: ${[...raw].map((b) => b.toString(16).padStart(2, '0')).join(' ')}` : 'clock: strap sent no reply');
     return clock;
   }
 
@@ -396,7 +406,7 @@ export class WhoopStrap extends EventTarget {
   // announced, or onBatch failed. Returns a summary.
   async syncHistory({ ack = false, onBatch, onProgress, idleMs = 30000, log = () => {} } = {}) {
     log('reading strap clock');
-    const strapNow = await this.readClock();
+    const strapNow = await this.readClock(log);
     if (strapNow === null) throw new Error('Could not read the strap clock');
     log(`strap clock ${new Date(strapNow * 1000).toLocaleString()}`);
     const offset = Math.round(Date.now() / 1000) - strapNow;

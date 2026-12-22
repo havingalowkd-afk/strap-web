@@ -149,7 +149,6 @@ $('btnSync').onclick = async () => {
       setStatus('Choose your strap…');
       await strap.connect((m) => { log(m); const k = m.match(/^Step (\d)\/5/); if (k) setStatus(['', 'Choose your strap', 'Connecting…', 'Connecting…', 'Pairing…', 'Connected'][+k[1]]); });
     }
-    await readBattery();
     if (stopLive) { await stopLive(); stopLive = null; }
     const ack = !!settings().ack;
     setStatus('Downloading from strap…');
@@ -166,6 +165,7 @@ $('btnSync').onclick = async () => {
   }
   st.busy = false; syncButton();
   if (!/failed|Cancelled/.test($('status').textContent)) setStatus();
+  if (strap.connected) readBattery(); // after the sync, so it never competes with the clock read
 };
 strap.addEventListener('disconnected', () => { st.live = null; stopLive = null; syncButton(); setStatus(); log('Strap disconnected'); });
 

@@ -154,7 +154,8 @@ $('btnSync').onclick = async () => {
     setStatus('Downloading from strap…');
     const res = await strap.syncHistory({ ack, onBatch: saveBatch, log,
       onProgress: (p) => { setStatus(`Downloading · ${(p.records / 3600).toFixed(1)} h`); log(`Batch ${p.batches}: ${p.records} records`); } });
-    log(`Sync done: ${res.records} records, ${res.stopReason}`);
+    log(`Sync done: ${res.records} records, ${res.stopReason}${res.clockOk ? '' : ', strap clock NOT set'}`);
+    store.set('clockBad', !res.clockOk);
     store.set('readOnly', /read-only/.test(res.stopReason));
     store.set('lastSync', Math.round(Date.now() / 1000));
     await loadAll();
@@ -260,8 +261,9 @@ function home(I) {
   }[st.ring];
   const running = store.get('running', null);
   const welcome = !st.records ? `<div class="welcome"><h2>Welcome to Pulse</h2><div class="meta">Your strap talks to this page directly. No other app needed.</div><ol><li>Wear the strap tonight.</li><li>In the morning, tap <b>Connect</b> at the top and pick your strap.</li><li>Recovery appears after 4 nights, when your own baseline is set.</li></ol></div>` : '';
+  const clk = store.get('clockBad', false) ? `<div class="card" style="background:#2a1214"><h3 style="color:var(--low)">Strap clock not set</h3><div class="meta" style="color:var(--ink2)">The strap only records when its clock is set. Your data was saved, but setting the clock failed. Tap the battery at the top to sync again, and send the log from Settings if this keeps showing.</div></div>` : '';
   const ro = store.get('readOnly', false) && !settings().ack ? `<div class="card" style="background:#2a2410"><h3 style="color:var(--amber)">Your strap still holds newer data</h3><div class="meta" style="color:var(--ink2)">While "Free strap memory" is off, each sync only reads the oldest stored batch, so last night and today don't arrive. Today's numbers still move live while connected. Turn it on in Settings once the test sync has worked.</div></div>` : '';
-  return `${welcome}${ro}<div class="rings">${ring('rec', 'RECOVERY', r != null ? r + '%' : '–', (r || 0) / 100, recColor(r))}
+  return `${welcome}${clk}${ro}<div class="rings">${ring('rec', 'RECOVERY', r != null ? r + '%' : '–', (r || 0) / 100, recColor(r))}
     ${ring('strain', 'STRAIN', I.str.strain.toFixed(1), I.str.strain / 21, 'var(--coral)')}
     ${ring('sleep', 'SLEEP', n ? Math.round(n.perf * 100) + '%' : '–', n?.perf || 0, 'var(--violet)')}</div>
   <div class="card"><h3 style="color:${detail[1]}">${esc(detail[0])}</h3><div>${esc(detail[2])}</div><button class="more" data-dd="${{ rec: 'rec', strain: 'strain', sleep: 'perf' }[st.ring]}">See history${svg('right', 14, 2)}</button></div>

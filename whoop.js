@@ -375,11 +375,11 @@ export class WhoopStrap extends EventTarget {
     return clock;
   }
 
-  async setClock() {
+  async setClock(log = () => {}) {
     await this.writeRaw(buildSetClock(this.seq, Date.now()));
     this.seq = 0xa0 + ((this.seq - 0xa0 + 1) % 0x50);
     await sleep(500);
-    const c = await this.readClock();
+    const c = await this.readClock(log);
     return c !== null && Math.abs(c - Date.now() / 1000) < 5;
   }
 
@@ -406,22 +406,32 @@ export class WhoopStrap extends EventTarget {
   // acknowledged if a frame was damaged, fewer frames arrived than the strap
   // announced, or onBatch failed. Returns a summary.
   async syncHistory({ ack = false, onBatch, onProgress, idleMs = 30000, log = () => {} } = {}) {
+    // The clock no longer gates the download. Records that carry a real date (2020+) are
+    // saved and acked as before. Only records stamped by an unset clock need the offset; if the
+    // clock can't be read, those are not saved as records and their batch is NOT acked, so they
+    // stay on the strap. Setting the clock is best effort; clockOk tells the caller whether the
+    // strap will date tonight's data.
     log('reading strap clock');
     const strapNow = await this.readClock(log);
-    if (strapNow === null) throw new Error('Could not read the strap clock');
-    log(`strap clock ${new Date(strapNow * 1000).toLocaleString()}`);
-    const offset = Math.round(Date.now() / 1000) - strapNow;
-    if (Math.abs(offset) > 5 && !(await this.setClock())) throw new Error('Could not set the strap clock');
+    let offset = null, clockOk = false;
+    if (strapNow === null) log('strap clock unreadable: syncing anyway, undated records stay on the strap');
+    else {
+      offset = Math.round(Date.now() / 1000) - strapNow;
+      log(`strap clock ${new Date(strapNow * 1000).toLocaleString()} (offset ${offset} s)`);
+      clockOk = Math.abs(offset) <= 5;
+    }
 
-    let batch = [], raw = [], frames = 0, total = 0, batches = 0, end = null, done = false, lastRx = Date.now();
+
+    let undated = 0, batch = [], raw = [], frames = 0, total = 0, batches = 0, end = null, done = false, lastRx = Date.now();
     const off = this.onFrame((src, inner) => {
       lastRx = Date.now();
       if (src === 'data') raw.push(inner.slice());
       if (inner[0] === PacketType.HISTORICAL_DATA) {
         const r = parseHistoryRecord(inner);
         if (r) {
-          r.time = r.ts < PLAUSIBLE_UNIX_MIN ? r.ts + offset : r.ts; // fix records stamped with a wrong clock
-          batch.push(r);
+          if (r.ts >= PLAUSIBLE_UNIX_MIN) { r.time = r.ts; batch.push(r); }
+          else if (offset !== null) { r.time = r.ts + offset; batch.push(r); } // fix records stamped with an unset clock
+          else undated++;
         }
       }
       if (src === 'data' && inner[0] !== PacketType.METADATA) frames++;
@@ -455,6 +465,7 @@ export class WhoopStrap extends EventTarget {
           onProgress?.({ batches, records: total, frames: m.arrived, announced: m.count });
           const damaged = this.asm.data.badFrames - badAtStart;
           if (!ack) { stopReason = 'read-only: first batch only'; break; }
+          if (undated) { stopReason = `batch ${batches} has ${undated} undated records (clock unreadable), kept on strap`; break; }
           if (damaged || !m.token) { stopReason = `batch ${batches} damaged, kept on strap`; break; }
           if (m.count && m.arrived < m.count) {
             stopReason = `batch ${batches} incomplete (${m.arrived} of ${m.count} frames), kept on strap`; break;
@@ -469,6 +480,12 @@ export class WhoopStrap extends EventTarget {
     } finally {
       off();
     }
-    return { records: total, batches, clockOffsetS: offset, stopReason };
+    // Set the clock after the download, so a failed set can never cost stored data.
+    if (this.connected && !clockOk) {
+      log('setting strap clock');
+      try { clockOk = await this.setClock(log); } catch (e) { log(`clock set failed: ${e.message}`); }
+      log(clockOk ? 'strap clock set' : 'strap clock NOT set');
+    }
+    return { records: total, batches, clockOffsetS: offset, clockOk, stopReason };
   }
 }

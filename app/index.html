@@ -225,11 +225,37 @@ button.tile:active,.mrow:active{background:var(--card2)}
     <label for="ack"><span>Free strap memory after sync<small>On: the strap deletes each batch only after it is safely saved here. Off: only the oldest data is read.</small></span><input type="checkbox" id="ack" class="switch"></label>
   </div>
   <div class="group"><div class="gl"><span>Stored on this phone</span><small id="storeInfo"></small></div>
+    <div class="gl"><span>App version</span><small id="appVer"></small></div>
     <a class="gl link" href="../"><span>Strap test page and exports</span><span data-i="right"></span></a></div>
   <details><summary>Connection log</summary><div id="log"></div></details>
   <button class="btn" id="closeSettings" style="margin-top:16px">Done</button>
 </dialog>
 
-<script type="module" src="./app.js"></script>
+<script>
+// Fresh code on every open: Bluefy keeps old JS modules in its cache. Ask the server for each
+// module's ETag (no-store), map every module to a URL with that tag, then start the app.
+// Offline or on error, start with the plain URLs.
+(function () {
+  var files = ['app.js', 'scores.js', 'age.js', 'icons.js', 'deep.js', '../whoop.js'];
+  var base = location.href.replace(/[?#].*$/, '').replace(/[^/]*$/, '');
+  function start(map, newest) {
+    if (map) { var im = document.createElement('script'); im.type = 'importmap'; im.textContent = JSON.stringify({ imports: map }); document.head.appendChild(im); }
+    window.__appVersion = newest || null;
+    var s = document.createElement('script'); s.type = 'module'; s.src = map ? map[new URL('app.js', base).href] : './app.js'; document.body.appendChild(s);
+  }
+  var t = setTimeout(function () { t = null; start(null); }, 4000);
+  Promise.all(files.map(function (f) {
+    return fetch(f, { method: 'HEAD', cache: 'no-store' }).then(function (r) {
+      if (!r.ok) throw new Error(f);
+      return [f, (r.headers.get('etag') || r.headers.get('last-modified') || '').replace(/[^0-9a-zA-Z]/g, '').slice(-12), Date.parse(r.headers.get('last-modified') || '') || 0];
+    });
+  })).then(function (rs) {
+    if (!t) return; clearTimeout(t);
+    var map = {}, newest = 0;
+    rs.forEach(function (x) { var u = new URL(x[0], base).href; map[u] = u + '?v=' + (x[1] || Date.now()); newest = Math.max(newest, x[2]); });
+    start(map, newest);
+  }).catch(function () { if (t) { clearTimeout(t); start(null); } });
+})();
+</script>
 </body>
 </html>

@@ -192,10 +192,11 @@ export function parseMetadata(inner) {
   return { sub, token: end ? inner.slice(13, 21) : null, count: end ? dv(inner).getUint32(9, true) : null };
 }
 
-export function parseClock(inner) {
+// anyValue: also accept 0 (a reset clock), so the caller can set it instead of failing.
+export function parseClock(inner, anyValue = false) {
   if (inner.length < 9 || inner[0] !== PacketType.COMMAND_RESPONSE || inner[2] !== Cmd.GET_CLOCK) return null;
   const v = dv(inner).getUint32(5, true);
-  return v > 0 ? v : null;
+  return v > 0 || anyValue ? v : null;
 }
 
 // GET_BATTERY_LEVEL (0x1a) reply on Whoop 4.0: u16 LE deci-percent at inner[5].
@@ -361,16 +362,16 @@ export class WhoopStrap extends EventTarget {
     let clock = null, raw = null;
     const off = this.onFrame((src, inner) => {
       if (inner[0] === PacketType.COMMAND_RESPONSE && inner[2] === Cmd.GET_CLOCK) raw = inner.slice();
-      const c = parseClock(inner); if (c) clock = c;
+      const c = parseClock(inner, true); if (c !== null) clock = c;
     });
     try {
-      for (let attempt = 1; attempt <= 3 && !clock; attempt++) {
+      for (let attempt = 1; attempt <= 3 && clock === null; attempt++) {
         if (attempt > 1) log(`clock: no answer, retry ${attempt}/3`);
         await this.send(Cmd.GET_CLOCK, []);
-        for (let i = 0; i < 30 && !clock; i++) await sleep(100);
+        for (let i = 0; i < 30 && clock === null; i++) await sleep(100);
       }
     } finally { off(); }
-    if (!clock) log(raw ? `clock reply unreadable: ${[...raw].map((b) => b.toString(16).padStart(2, '0')).join(' ')}` : 'clock: strap sent no reply');
+    if (clock === null) log(raw ? `clock reply unreadable: ${[...raw].map((b) => b.toString(16).padStart(2, '0')).join(' ')}` : 'clock: strap sent no reply');
     return clock;
   }
 

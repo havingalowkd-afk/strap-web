@@ -47,7 +47,8 @@ export const METRICS = {
   vo2:    { label: 'VO2 max', unit: 'ml/kg/min', kind: 'night', color: 'var(--good)', better: 1, dec: 1, need: 'Needs 3 nights.',
             about: 'Estimate from max HR and resting HR over the last 7 nights (Uth method), ±5. It moves slowly; look at months, not days.' },
 };
-export const ORDER = ['rec', 'strain', 'sleep', 'hrv', 'rhr', 'resp', 'perf', 'eff', 'cons', 'deep', 'rem', 'debt', 'cal', 'stress', 'maxhr', 'vo2'];
+// Deep and REM stay defined but are not offered: the stage estimate is unreliable (review 2026-12-22).
+export const ORDER = ['rec', 'strain', 'sleep', 'hrv', 'rhr', 'resp', 'perf', 'eff', 'cons', 'debt', 'cal', 'stress', 'maxhr', 'vo2'];
 
 // ── Values ────────────────────────────────────────────────────────────────
 let memo = { sig: null, v: {} }, byDay = null;

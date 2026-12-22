@@ -195,6 +195,14 @@ button.tile:active,.mrow:active{background:var(--card2)}
 .mrow{display:grid;grid-template-columns:minmax(0,1fr) 72px 74px 16px;align-items:center;gap:10px;width:100%;padding:10px 12px;text-align:left;color:inherit;font:inherit;border-top:1px solid var(--line)}
 .mrow:first-child{border-top:0}.mrow .ml{display:flex;flex-direction:column;min-width:0}.mrow .ml .meta{font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .mrow .spark{height:24px;margin:0}.mrow .mv{text-align:right;font-weight:800;font-size:17px;white-space:nowrap}.mrow .mv small{font-size:11px;color:var(--ink3);margin-left:2px;font-weight:600}.mrow svg:last-child{color:var(--ink3)}
+
+/* sync + battery, backup */
+.hright{display:flex;gap:6px;align-items:center;flex:none}.chip[hidden]{display:none}
+.chip.sync.icon{padding:0;width:44px;justify-content:center}
+.chip.sync.busy{width:auto;padding:0 12px;font-variant-numeric:tabular-nums}
+button.gl{width:100%;text-align:left;font:inherit;color:inherit}
+.gl small{display:block}
+.unrel{opacity:.55}.badge{font-size:10px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--mid);border:1px solid #4a3d10;border-radius:6px;padding:2px 6px;margin-left:6px;vertical-align:2px}
 </style>
 </head>
 <body>
@@ -205,7 +213,7 @@ button.tile:active,.mrow:active{background:var(--card2)}
     <div class="dl"><span id="dayLabel">Today</span><small><span id="statusPre"></span><span id="status" aria-live="polite"></span></small></div>
     <button id="next" aria-label="Next day"><span data-i="right"></span></button>
   </div>
-  <button class="chip sync" id="btnSync">Connect</button>
+  <div class="hright"><button class="chip sync" id="btnSync">Connect</button><button class="chip batt" id="btnBatt" hidden></button></div>
 </header>
 <main id="view"></main>
 <nav aria-label="Sections" id="tabs"></nav>
@@ -226,6 +234,9 @@ button.tile:active,.mrow:active{background:var(--card2)}
   </div>
   <div class="group"><div class="gl"><span>Stored on this phone</span><small id="storeInfo"></small></div>
     <div class="gl"><span>App version</span><small id="appVer"></small></div>
+    <button class="gl link" id="btnBackup" type="button"><span>Save backup<small id="backupInfo">Everything: synced data, journal, tags, activities, settings</small></span><span data-i="right"></span></button>
+    <label class="gl link" for="restoreFile"><span>Restore from backup<small>Adds it to what is here; nothing is deleted</small></span><span data-i="right"></span></label>
+    <input type="file" id="restoreFile" accept=".json,application/json" hidden>
     <a class="gl link" href="../"><span>Strap test page and exports</span><span data-i="right"></span></a></div>
   <details><summary>Connection log</summary><div id="log"></div></details>
   <button class="btn" id="closeSettings" style="margin-top:16px">Done</button>
@@ -236,7 +247,7 @@ button.tile:active,.mrow:active{background:var(--card2)}
 // module's ETag (no-store), map every module to a URL with that tag, then start the app.
 // Offline or on error, start with the plain URLs.
 (function () {
-  var files = ['app.js', 'scores.js', 'age.js', 'icons.js', 'deep.js', '../whoop.js'];
+  var files = ['app.js', 'scores.js', 'age.js', 'icons.js', 'deep.js', 'backup.js', '../whoop.js'];
   var base = location.href.replace(/[?#].*$/, '').replace(/[^/]*$/, '');
   function start(map, newest) {
     if (map) { var im = document.createElement('script'); im.type = 'importmap'; im.textContent = JSON.stringify({ imports: map }); document.head.appendChild(im); }

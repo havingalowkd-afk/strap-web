@@ -4,6 +4,7 @@ import * as S from './scores.js';
 import * as A from './age.js';
 import { svg } from './icons.js';
 import { openDeep, METRICS, ORDER, value as ddValue } from './deep.js';
+import { makeBackup, saveFile, restoreBackup } from './backup.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -95,6 +96,28 @@ const maxHr = () => settings().maxhr || Math.max(S.maxHrFor(settings().age || 35
 const profile = () => { const s = settings(); return { sex: s.sex || null, weight: s.weight || null, height: s.height || null, age: s.age || 35 }; };
 $('appVer').textContent = window.__appVersion ? new Date(window.__appVersion).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'offline copy';
 $('btnSettings').onclick = () => { const s = settings(); $('age').value = s.age ?? ''; $('sex').value = s.sex || ''; $('weight').value = s.weight ?? ''; $('height').value = s.height ?? ''; $('maxhr').value = s.maxhr ?? ''; $('maxhr').placeholder = String(Math.max(S.maxHrFor(s.age || 35), st.learnedMax || 0)); $('ack').checked = !!s.ack; $('settings').showModal(); };
+$('btnBackup').onclick = async () => {
+  const info = $('backupInfo'), was = info.textContent;
+  try {
+    info.textContent = 'Preparing…';
+    const b = await makeBackup(await dbp);
+    const how = await saveFile(b.file);
+    store.set('lastBackup', Math.round(Date.now() / 1000));
+    info.textContent = how === 'cancelled' ? was : `${b.file.name} · ${(b.file.size / 1e6).toFixed(1)} MB · ${b.records.toLocaleString()} records`;
+    log(`Backup ${how}: ${b.file.name}, ${b.records} records, ${b.keys} settings/journal entries`);
+  } catch (e) { info.textContent = `Backup failed: ${e.message}`; log(`Backup failed: ${e.message}`); }
+};
+$('restoreFile').onchange = async (e) => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (!f) return;
+  if (!confirm(`Restore ${f.name}? Its data is added to what is on this phone, and its settings, journal and tags replace the current ones.`)) return;
+  try {
+    const r = await restoreBackup(await dbp, await f.text(), (n, t) => { $('backupInfo').textContent = `Restoring ${Math.round(n / t * 100)}%`; });
+    $('backupInfo').textContent = `Restored ${r.records.toLocaleString()} records from ${new Date(r.created).toLocaleString()}`;
+    log(`Restored ${f.name}: ${r.records} records, ${r.keys} entries`);
+    await loadAll();
+  } catch (err) { $('backupInfo').textContent = `Restore failed: ${err.message}`; log(`Restore failed: ${err.message}`); }
+};
 $('closeSettings').onclick = () => {
   const before = JSON.stringify(settings());
   store.set('settings', { v: 2, age: +$('age').value || 35, sex: $('sex').value || null, weight: +$('weight').value || null, height: +$('height').value || null, maxhr: +$('maxhr').value || null, ack: $('ack').checked });
@@ -130,23 +153,38 @@ async function readBattery() {
   } catch (e) { log(`Battery read failed: ${e.message}`); }
 }
 strap.addEventListener('battery', (e) => { if (e.detail?.percent != null) { store.set('battery', { ...e.detail, at: Math.round(Date.now() / 1000) }); syncButton(); } });
+// Top right: a sync button of its own, and the strap battery beside it (green live,
+// grey last known, red at 20% or below). Tapping either syncs.
 function syncButton() {
-  const b = $('btnSync');
-  const bat = battery();
-  if (!st.busy && bat) { // green = connected live, grey = last known value, red = 20% or below
+  const b = $('btnSync'), bat = battery(), bb = $('btnBatt');
+  if (st.busy) { b.className = 'chip sync busy'; b.innerHTML = `${svg('sync', 16, 2.2)}<span>${esc(st.eta || 'Syncing')}</span>`; b.setAttribute('aria-label', 'Syncing'); }
+  else if (strap.connected || bat) { b.className = 'chip sync icon'; b.innerHTML = svg('sync', 18, 2.2); b.setAttribute('aria-label', strap.connected ? 'Sync again' : 'Connect and sync'); }
+  else { b.className = 'chip sync'; b.innerHTML = `${svg('sync', 16, 2.2)}<span>Connect</span>`; b.removeAttribute('aria-label'); }
+  b.disabled = bb.disabled = !!st.busy;
+  if (bat) {
     const on = strap.connected;
-    b.className = 'chip batt ' + (bat.low ? 'low' : on ? 'on' : 'off');
-    b.innerHTML = `${svg(bat.icon, 18, 2)}<span class="num">${bat.p}%</span>`;
-    b.title = on ? `Strap battery ${bat.p}%${bat.low ? ' (low)' : ''}, live` : `Strap battery ${bat.p}% at ${clock(bat.at)}, not connected`;
-    b.setAttribute('aria-label', `${b.title}. Tap to ${on ? 'sync again' : 'connect and sync'}`);
-  }
-  else { b.removeAttribute('title'); b.className = 'chip sync' + (st.busy ? ' busy' : ''); b.innerHTML = `${svg('sync', 16, 2.2)}<span>${st.busy ? 'Syncing' : strap.connected ? 'Sync' : 'Connect'}</span>`; b.removeAttribute('aria-label'); }
-  b.disabled = !!st.busy;
+    bb.hidden = false;
+    bb.className = 'chip batt ' + (bat.low ? 'low' : on ? 'on' : 'off');
+    bb.innerHTML = `${svg(bat.icon, 18, 2)}<span class="num">${bat.p}%</span>`;
+    bb.title = on ? `Strap battery ${bat.p}%${bat.low ? ' (low)' : ''}, live` : `Strap battery ${bat.p}% at ${clock(bat.at)}, not connected`;
+    bb.setAttribute('aria-label', bb.title);
+  } else bb.hidden = true;
   statusPre();
+}
+$('btnBatt').onclick = () => $('btnSync').click();
+// Keep the screen on during a sync: Bluefy's own switch, else the Wake Lock API.
+let wake = null;
+async function keepAwake(on) {
+  try { navigator.bluetooth?.setScreenDimEnabled?.(!on); } catch {}
+  try {
+    if (on && navigator.wakeLock && !wake) wake = await navigator.wakeLock.request('screen');
+    if (!on && wake) { await wake.release(); wake = null; }
+  } catch { wake = null; }
 }
 $('btnSync').onclick = async () => {
   if (!WhoopStrap.isSupported()) { setStatus('This browser has no Bluetooth. On iPhone, open this page in Bluefy.'); return; }
-  st.busy = true; syncButton();
+  st.busy = true; st.eta = null; syncButton(); keepAwake(true);
+  const t0 = Date.now() / 1000, expect = Math.max(600, t0 - (store.get('lastDataT', null) || store.get('lastSync', null) || t0 - 86400));
   try {
     if (!strap.connected) {
       setStatus('Choose your strap…');
@@ -157,7 +195,13 @@ $('btnSync').onclick = async () => {
     syncSpan.first = syncSpan.last = null;
     setStatus('Downloading from strap…');
     const res = await strap.syncHistory({ ack, onBatch: saveBatch, log,
-      onProgress: (p) => { setStatus(`Downloading · ${(p.records / 3600).toFixed(1)} h`); log(`Batch ${p.batches}: ${p.records} records`); } });
+      onProgress: (p) => {
+        // Time left: about one record per second has piled up since the last data we got.
+        const el = Date.now() / 1000 - t0, left = p.records > 200 && el > 3 ? Math.max(0, (expect - p.records) / (p.records / el)) : null;
+        st.eta = left == null ? 'Syncing' : left < 60 ? '<1 min' : `${Math.ceil(left / 60)} min`; syncButton();
+        setStatus(`Downloading · ${(p.records / 3600).toFixed(1)} h${left != null ? ` · about ${st.eta} left` : ''}`); log(`Batch ${p.batches}: ${p.records} records`);
+      } });
+    if (syncSpan.last) store.set('lastDataT', Math.round(syncSpan.last));
     store.set('clockBad', !res.clockOk);
     await loadAll();
     // One summary line on top of the log: what came in, the clock, and hours per day now stored.
@@ -172,7 +216,7 @@ $('btnSync').onclick = async () => {
     log(`Failed: ${e.message}`);
     setStatus(/cancel/i.test(e.message) ? 'Cancelled' : 'Sync failed · see Settings › log');
   }
-  st.busy = false; syncButton();
+  st.busy = false; st.eta = null; syncButton(); keepAwake(false);
   if (!/failed|Cancelled/.test($('status').textContent)) setStatus();
   if (strap.connected) readBattery(); // after the sync, so it never competes with the clock read
 };
@@ -331,9 +375,8 @@ function sleepView(I) {
     ['Sleep debt', n.debt != null ? hm(n.debt) : '–', 'last 7 nights'],
     ['Respiratory rate', n.resp ? n.resp + ' /min' : '–', n.resp ? 'from heartbeat rhythm' : 'not enough clean beats'],
   ].map(([a, v, m]) => `<div class="row"><span>${a}${m ? `<span class="meta" style="display:block">${esc(m)}</span>` : ''}</span><b class="num">${esc(v)}</b></div>`).join('')}</div>
-  <div class="card"><h3>Stages (estimate)</h3>${lanes}</div>
-  <div class="list">${[['Deep', n.counts.deep], ['REM', n.counts.rem], ['Light', n.counts.light], ['Awake in bed', n.counts.awake]].map(([a, m]) => `<div class="row"><span>${a}</span><span><b class="num">${hm(m)}</b> <span class="meta">${a.startsWith('Awake') ? '' : Math.round(m / n.asleep * 100) + '%'}</span></span></div>`).join('')}</div>
-  <div class="meta">Stages come from movement and heart rate only, so treat them as a rough guide.</div>`;
+  <div class="card"><h3>Stages<span class="badge">unreliable</span></h3><div class="meta" style="color:var(--ink2);margin-bottom:8px">Deep and REM are guessed from heart rate and movement only. They don't track real sleep stages yet, so don't read anything into them. Time asleep and awake above is reliable.</div><div class="unrel">${lanes}</div></div>
+  <div class="list unrel">${[['Deep (unreliable)', n.counts.deep], ['REM (unreliable)', n.counts.rem], ['Light (unreliable)', n.counts.light], ['Awake in bed', n.counts.awake]].map(([a, m]) => `<div class="row"><span>${a}</span><span><b class="num">${hm(m)}</b> <span class="meta">${a.startsWith('Awake') ? '' : Math.round(m / n.asleep * 100) + '%'}</span></span></div>`).join('')}</div>`;
 }
 function strainView(I) {
   const z = I.str.zones, zmax = Math.max(1, ...z), mh = maxHr();
@@ -347,7 +390,7 @@ function strainView(I) {
 function trendsView(I) {
   if (!st.nights.length && !st.minutes.length) return '<div class="card empty">Trends appear after the first sync.</div>';
   const days = Array.from({ length: 14 }, (_, i) => { const d = new Date(I.day.replace(/-/g, '/')); d.setDate(d.getDate() - 13 + i); return S.dayKey(d.getTime() / 1000); });
-  const groups = [['Scores', ['rec', 'strain', 'perf']], ['Heart', ['hrv', 'rhr', 'resp', 'maxhr', 'vo2']], ['Sleep', ['sleep', 'eff', 'cons', 'deep', 'rem', 'debt']], ['Day', ['cal', 'stress']]];
+  const groups = [['Scores', ['rec', 'strain', 'perf']], ['Heart', ['hrv', 'rhr', 'resp', 'maxhr', 'vo2']], ['Sleep', ['sleep', 'eff', 'cons', 'debt']], ['Day', ['cal', 'stress']]];
   const row = (k) => {
     const M = METRICS[k], v = days.map((d) => ddValue(ddCtx, k, d)), ok = v.filter((x) => x != null), last = [...v].reverse().find((x) => x != null);
     const f = (x) => x == null ? '–' : M.fmt ? M.fmt(x) : (+x).toFixed(M.dec);

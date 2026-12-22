@@ -208,27 +208,30 @@ export function strain(minutes, rhr, maxHr) {
   return { strain: Math.round(21 * (1 - Math.exp(-trimp / STRAIN_K)) * 10) / 10, trimp, zones };
 }
 
-// Workouts: ≥10 min above 40% heart-rate reserve, gaps up to 3 min allowed (v0.1).
-// v0.2: also counts moving minutes (wrist motion ≥ MOVE) at ≥20% reserve, so walks and golf
-// rounds show up; such a block needs 15 min. MOVE is a first guess, to tune on real walks.
+// Workouts: ≥10 min above 40% heart-rate reserve, gaps up to 3 min allowed (v0.1, unchanged).
+// v0.2b: separately, ≥15 min of moving minutes (wrist motion ≥ MOVE, ≥20% reserve) that do not
+// touch a workout count as light movement (walks, golf). They never extend a workout.
+// MOVE is a first guess, to tune on real walks.
 export const MOVE = 0.04;
-export function detectActivities(minutes, rhr, maxHr) {
-  const hrr = (m) => (m.hr - rhr) / (maxHr - rhr);
-  const hot = (m) => hrr(m) >= 0.4 || (m.motion != null && m.motion >= MOVE && hrr(m) >= 0.2);
-  const out = [];
-  let cur = null;
+function blocks(minutes, hot) {
+  const out = []; let cur = null;
   for (const m of minutes) {
-    if (hot(m)) {
-      if (cur && m.t - cur.last <= 180) { cur.mins.push(m); cur.last = m.t; }
-      else { if (cur) out.push(cur); cur = { mins: [m], last: m.t }; }
-    }
+    if (!hot(m)) continue;
+    if (cur && m.t - cur.last <= 180) { cur.mins.push(m); cur.last = m.t; }
+    else { if (cur) out.push(cur); cur = { mins: [m], last: m.t }; }
   }
   if (cur) out.push(cur);
-  return out.filter((a) => a.mins.filter((m) => hrr(m) >= 0.4).length >= 10 || a.mins.length >= 15).map((a) => {
-    const s = strain(a.mins, rhr, maxHr), intense = a.mins.filter((m) => hrr(m) >= 0.4).length;
-    return { start: a.mins[0].t, end: a.last + 60, avgHr: Math.round(mean(a.mins.map((m) => m.hr))),
-      maxHr: Math.round(Math.max(...a.mins.map((m) => m.hr))), strain: s.strain, light: intense < a.mins.length / 3 };
-  });
+  return out;
+}
+export function detectActivities(minutes, rhr, maxHr) {
+  const hrr = (m) => (m.hr - rhr) / (maxHr - rhr);
+  const summary = (a, light) => ({ start: a.mins[0].t, end: a.last + 60, avgHr: Math.round(mean(a.mins.map((m) => m.hr))),
+    maxHr: Math.round(Math.max(...a.mins.map((m) => m.hr))), strain: strain(a.mins, rhr, maxHr).strain, light });
+  const work = blocks(minutes, (m) => hrr(m) >= 0.4).filter((a) => a.mins.length >= 10).map((a) => summary(a, false));
+  const near = (m) => work.some((w) => m.t >= w.start - 600 && m.t < w.end + 600);
+  const move = blocks(minutes, (m) => m.motion != null && m.motion >= MOVE && hrr(m) >= 0.2 && !near(m))
+    .filter((a) => a.mins.length >= 15).map((a) => summary(a, true));
+  return [...work, ...move].sort((a, b) => a.start - b.start);
 }
 
 export function dayMinutes(minutes, day) {

@@ -94,7 +94,7 @@ const settings = () => { const x = store.get('settings', { age: 35, maxhr: null,
 const maxHr = () => settings().maxhr || Math.max(S.maxHrFor(settings().age || 35), st.learnedMax || 0);
 const profile = () => { const s = settings(); return { sex: s.sex || null, weight: s.weight || null, height: s.height || null, age: s.age || 35 }; };
 $('appVer').textContent = window.__appVersion ? new Date(window.__appVersion).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'offline copy';
-$('btnSettings').onclick = () => { const s = settings(); $('age').value = s.age ?? ''; $('sex').value = s.sex || ''; $('weight').value = s.weight ?? ''; $('height').value = s.height ?? ''; $('maxhr').value = s.maxhr ?? ''; $('maxhr').placeholder = `auto · ${Math.max(S.maxHrFor(s.age || 35), st.learnedMax || 0)}`; $('ack').checked = !!s.ack; $('settings').showModal(); };
+$('btnSettings').onclick = () => { const s = settings(); $('age').value = s.age ?? ''; $('sex').value = s.sex || ''; $('weight').value = s.weight ?? ''; $('height').value = s.height ?? ''; $('maxhr').value = s.maxhr ?? ''; $('maxhr').placeholder = String(Math.max(S.maxHrFor(s.age || 35), st.learnedMax || 0)); $('ack').checked = !!s.ack; $('settings').showModal(); };
 $('closeSettings').onclick = () => {
   const before = JSON.stringify(settings());
   store.set('settings', { v: 2, age: +$('age').value || 35, sex: $('sex').value || null, weight: +$('weight').value || null, height: +$('height').value || null, maxhr: +$('maxhr').value || null, ack: $('ack').checked });

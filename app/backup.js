@@ -32,13 +32,15 @@ export async function makeBackup(db) {
 // Share sheet where available (iPhone: Save to Files), else a download link.
 // The share sheet needs a fresh tap: if preparing the file took too long, the browser refuses
 // with NotAllowedError and we return 'needs-tap' so the caller can ask for a second tap.
-export async function saveFile(file) {
+// retry=true: this is already the second, fresh tap. If sharing is refused again, the browser
+// does not share files at all, so fall through to the download link instead of asking again.
+export async function saveFile(file, retry = false) {
   if (navigator.canShare?.({ files: [file] })) {
-    if (navigator.userActivation && !navigator.userActivation.isActive) return 'needs-tap';
+    if (!retry && navigator.userActivation && !navigator.userActivation.isActive) return 'needs-tap';
     try { await navigator.share({ files: [file], title: file.name }); return 'shared'; }
     catch (e) {
       if (e.name === 'AbortError') return 'cancelled';
-      if (e.name === 'NotAllowedError') return 'needs-tap';
+      if (e.name === 'NotAllowedError' && !retry) return 'needs-tap';
     }
   }
   const a = document.createElement('a');

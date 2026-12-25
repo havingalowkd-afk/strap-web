@@ -111,7 +111,7 @@ $('btnBackup').onclick = async () => {
     log(`Backup ${how}: ${b.file.name}, ${b.records} records, ${b.keys} settings/journal entries`);
   };
   try {
-    if (prepared) return finish(await saveFile(prepared.file), prepared);
+    if (prepared) return finish(await saveFile(prepared.file, true), prepared);
     info.textContent = 'Preparing…';
     const b = await makeBackup(await dbp);
     finish(await saveFile(b.file), b);

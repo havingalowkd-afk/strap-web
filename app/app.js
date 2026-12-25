@@ -96,16 +96,26 @@ const maxHr = () => settings().maxhr || Math.max(S.maxHrFor(settings().age || 35
 const profile = () => { const s = settings(); return { sex: s.sex || null, weight: s.weight || null, height: s.height || null, age: s.age || 35 }; };
 $('appVer').textContent = window.__appVersion ? new Date(window.__appVersion).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'offline copy';
 $('btnSettings').onclick = () => { const s = settings(); $('age').value = s.age ?? ''; $('sex').value = s.sex || ''; $('weight').value = s.weight ?? ''; $('height').value = s.height ?? ''; $('maxhr').value = s.maxhr ?? ''; $('maxhr').placeholder = String(Math.max(S.maxHrFor(s.age || 35), st.learnedMax || 0)); $('ack').checked = !!s.ack; $('settings').showModal(); };
+// First tap prepares the file. If the share sheet still accepts that tap, it opens at once;
+// otherwise the row turns into "Tap to save" and the next tap shares the prepared file.
+// A backup counts as saved only when the share sheet reports success.
+let prepared = null;
 $('btnBackup').onclick = async () => {
-  const info = $('backupInfo'), was = info.textContent;
+  const info = $('backupInfo'), title = $('btnBackup').querySelector('span');
+  const finish = (how, b) => {
+    if (how === 'needs-tap') { prepared = b; title.firstChild.textContent = 'Tap to save backup'; info.textContent = `${b.file.name} · ${(b.file.size / 1e6).toFixed(1)} MB ready`; return; }
+    prepared = null; title.firstChild.textContent = 'Save backup';
+    if (how === 'shared') { store.set('lastBackup', Math.round(Date.now() / 1000)); info.textContent = `Saved ${b.file.name} · ${(b.file.size / 1e6).toFixed(1)} MB · ${b.records.toLocaleString()} records`; }
+    else if (how === 'downloaded') info.textContent = `Download started: ${b.file.name}. Check that it is in your Files app.`;
+    else info.textContent = 'Not saved (cancelled)';
+    log(`Backup ${how}: ${b.file.name}, ${b.records} records, ${b.keys} settings/journal entries`);
+  };
   try {
+    if (prepared) return finish(await saveFile(prepared.file), prepared);
     info.textContent = 'Preparing…';
     const b = await makeBackup(await dbp);
-    const how = await saveFile(b.file);
-    store.set('lastBackup', Math.round(Date.now() / 1000));
-    info.textContent = how === 'cancelled' ? was : `${b.file.name} · ${(b.file.size / 1e6).toFixed(1)} MB · ${b.records.toLocaleString()} records`;
-    log(`Backup ${how}: ${b.file.name}, ${b.records} records, ${b.keys} settings/journal entries`);
-  } catch (e) { info.textContent = `Backup failed: ${e.message}`; log(`Backup failed: ${e.message}`); }
+    finish(await saveFile(b.file), b);
+  } catch (e) { prepared = null; info.textContent = `Backup failed: ${e.message}`; log(`Backup failed: ${e.message}`); }
 };
 $('restoreFile').onchange = async (e) => {
   const f = e.target.files[0]; e.target.value = '';
@@ -198,8 +208,8 @@ $('btnSync').onclick = async () => {
       onProgress: (p) => {
         // Time left: about one record per second has piled up since the last data we got.
         const el = Date.now() / 1000 - t0, left = p.records > 200 && el > 3 ? Math.max(0, (expect - p.records) / (p.records / el)) : null;
-        st.eta = left == null ? 'Syncing' : left < 60 ? '<1 min' : `${Math.ceil(left / 60)} min`; syncButton();
-        setStatus(`Downloading · ${(p.records / 3600).toFixed(1)} h${left != null ? ` · about ${st.eta} left` : ''}`); log(`Batch ${p.batches}: ${p.records} records`);
+        st.eta = left == null ? 'Syncing' : left < 60 ? '<1 min' : `≤${Math.ceil(left / 60)} min`; syncButton(); // an upper bound: the strap may hold less (e.g. after nights on another app)
+        setStatus(`Downloading · ${(p.records / 3600).toFixed(1)} h${left != null ? ` · at most ${st.eta.replace('≤', '')} left` : ''}`); log(`Batch ${p.batches}: ${p.records} records`);
       } });
     if (syncSpan.last) store.set('lastDataT', Math.round(syncSpan.last));
     store.set('clockBad', !res.clockOk);
